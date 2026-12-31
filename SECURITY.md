@@ -13,7 +13,7 @@ ZapBoost is an open-source desktop utility that interacts with Windows settings 
    - Strict CSP (`connect-src 'none'`, `object-src 'none'`, `frame-ancestors 'none'`, `freezePrototype: true`) blocks XSS payloads and unauthorized network exfiltration.
 3. **Zero Arbitrary Command / Shell Execution**
    - The frontend **cannot** send shell commands, PowerShell scripts, raw registry paths, or arbitrary file paths to Rust.
-   - All commands use **strongly typed Rust enums** (`DnsPreset`, `PowerPlanMode`, `GraphicsPreset`, `GameId`, `TweakKey`).
+   - All commands use **strongly typed Rust enums** (`DnsPreset`, `PowerPlanMode`, `GraphicsPreset`, `GameId`, `SafeServiceId`, `AdminAction`).
    - System executables are invoked via **fixed absolute paths** inside `C:\Windows\System32\` with parameterized `.arg(...)` arrays (never `cmd /C` or string interpolation).
 4. **Immutable Riot Vanguard & Windows Process Blacklist**
    - `src-tauri/src/whitelist.rs` defines a compile-time `const` blacklist of protected processes (`vgc.exe`, `vgtray.exe`, `vgk.sys`, `RiotClientServices.exe`, `VALORANT-Win64-Shipping.exe`, `League of Legends.exe`, critical Windows services).
@@ -21,12 +21,12 @@ ZapBoost is an open-source desktop utility that interacts with Windows settings 
 5. **Path Traversal & Symlink Protection**
    - Config editing (`game.cfg` for LoL, `GameUserSettings.ini` for Valorant/TFT) only accepts allow-listed graphics keys and TFT's own FPS limit, validates numeric/boolean bounds, verifies the target game is **not running**, creates an atomic backup in `%LOCALAPPDATA%\ZapBoost\`, and writes via temp file + atomic replace.
    - Performance recording (`src-tauri/src/perf.rs`) reads only system-wide CPU/RAM and NVIDIA driver sensors (`System32\nvidia-smi.exe`, fixed read-only arguments). It never reads the game process, and results stay in the local SQLite database.
-   - Temp cleaner checks strict canonical parent containment and skips symlinks/reparse points.
+   - Temp cleaner checks strict canonical parent containment, skips symlinks/reparse points, and leaves temporary files younger than 24 hours alone.
 6. **Parameterized SQLite Queries Only**
    - Every database query in `rollback.rs` uses bound parameters (`params![]`), eliminating SQL injection.
 7. **Supply-Chain Hardening**
    - Commit `package-lock.json` and `Cargo.lock` for deterministic builds.
-   - GitHub Actions runs `npm audit`, `cargo clippy`, `cargo test`, `cargo audit`, and builds reproducible releases with SHA-256 checksums.
+   - GitHub Actions runs `npm audit`, `cargo clippy` and `cargo test`, and builds every release. GitHub lists a SHA-256 digest for each release file.
    - Release builds enable `overflow-checks = true`, `lto = true`, `panic = "abort"`, and `strip = true`.
    - Zero telemetry, zero `dangerouslySetInnerHTML`, zero `eval()`.
 8. **Ed25519 Signed Auto-Updates (`tauri-plugin-updater`)**
@@ -42,4 +42,4 @@ Please **do not** open a public issue for security vulnerabilities. Report priva
 
 ## Limitations (Honest Threat Model)
 
-No local software can guarantee 100% immunity if the host OS is already compromised by malware or an attacker with Administrator privileges. Always download binaries only from official GitHub Releases (verify SHA-256 checksums) or build from source.
+No local software can guarantee 100% immunity if the host OS is already compromised by malware or an attacker with Administrator privileges. The installer is not Authenticode-signed, so Windows SmartScreen may warn about it. Download it only from the official GitHub Releases and compare its SHA-256 digest with the one GitHub shows, or build from source.

@@ -1,105 +1,161 @@
 # ZapBoost
 
-Phần mềm desktop **Tauri 2 (Rust + React/TypeScript/Tailwind)** siêu nhẹ, mã nguồn mở, hỗ trợ **tối ưu hệ thống, tối ưu đồ họa, và boost mạng nội bộ Windows** cho **Valorant**, **Liên Minh Huyền Thoại (LoL)** và **Đấu Trường Chân Lý (TFT)** — an toàn với **Riot Vanguard** và thiết kế theo mô hình bảo mật nhiều lớp (**Defense-in-Depth**).
+ZapBoost is a free, open-source Windows app that gets your PC ready when you start a game and puts everything back when you quit. It works with any installed game and has extra graphics settings for Valorant, Teamfight Tactics and League of Legends.
 
----
+It only changes Windows settings and the games' own config files. It does not inject code, hook graphics or read game memory.
 
-## Tính năng chính
+**[Download the latest version](https://github.com/hoangqui794/BOOST-GAMING/releases/latest)**
 
-- **Tổng quan**: RAM/CPU theo thời gian thực, dọn RAM, app nền ngốn RAM, và danh sách game trong máy (Riot, Steam, Epic, game Windows nhận diện).
-- **Auto-Boost cho mọi game**: tự bật Power Plan High Performance và Game Mode, tắt hiệu ứng trong suốt khi mở game; tự hoàn tác khi thoát game hoặc thoát app. Có công tắc riêng cho từng game.
-- **Hiệu năng trong trận**: ghi tải GPU (NVIDIA), CPU, nhiệt độ, RAM của mỗi lần chơi và cho biết cái gì đang giữ FPS lại. FPS do người chơi tự nhập; app không đọc vào game.
-- **Mạng**: đo ping/jitter và tốc độ 4 DNS, đổi DNS, QoS DSCP 46, TCP độ trễ thấp.
-- **Đồ họa game Riot**: 3 mức đồ họa cho Valorant, TFT, LoL; phát hiện và nâng giới hạn FPS thấp của TFT; gán GPU rời. File gốc luôn được sao lưu.
-- **Tối ưu hệ thống**: dọn rác (file tạm chỉ xóa khi cũ hơn 24 giờ), xem app khởi động, tạm dừng 7 Windows Service trong danh sách cho phép, chạy cùng Windows.
-- **Quyền Admin khi cần**: việc nào cần thì Windows hỏi quyền, app mở lại rồi tự làm tiếp.
-- **An toàn & hoàn tác**: giá trị gốc lưu trong SQLite cục bộ, khôi phục bằng một nút.
+![ZapBoost overview page with RAM and CPU usage](docs/overview.jpg)
 
----
+*Screenshots show sample data. The app's interface is in Vietnamese; this guide gives the English meaning of each label.*
 
-## Cấu trúc dự án & Bảo mật
+## Install
 
-```text
-zapboost/
-├── src/                        # React + TypeScript + Tailwind v4 UI
-│   ├── components/Sidebar.tsx
-│   ├── lib/ipc.ts              # Typed Tauri invoke wrappers (+ safe browser preview)
-│   ├── lib/format.ts           # Pure helpers + unit tests (Vitest)
-│   └── pages/                  # Overview, Performance, Network, Graphics, Optimizer, Security
-├── src-tauri/                  # Rust Core (#![deny(unsafe_code)], xem SECURITY.md)
-│   ├── capabilities/default.json # Least-privilege: NO shell/fs/http/wildcard perms
-│   ├── tauri.conf.json         # Strict CSP, freezePrototype, withGlobalTauri: false
-│   └── src/
-│       ├── whitelist.rs        # Compile-time immutable Vanguard & OS blacklist
-│       ├── security.rs         # System32 allow-list, UUID/path checks, atomic write
-│       ├── rollback.rs         # Parameterized SQLite snapshot store & audit logs
-│       ├── detector.rs         # Process monitor (sysinfo)
-│       ├── games.rs            # Installed-game scan (Riot, Steam, Epic, Windows)
-│       ├── automation.rs       # Auto-Boost & Auto-RAM watcher
-│       ├── perf.rs             # Per-session hardware recording
-│       ├── elevation.rs        # Restart as administrator (UAC)
-│       ├── autostart.rs        # Start with Windows
-│       ├── cleaner.rs          # Junk scan & cleanup
-│       ├── optimizer.rs        # PowerPlan, Game Mode, Transparency
-│       ├── graphics.rs         # GPU/Hz probe, HAGS, safe INI preset patcher
-│       ├── network.rs          # TCP DNS benchmark, Flush DNS, enum DNS switch
-│       └── lib.rs              # Tray icon, single-instance, typed IPC handlers
-├── .github/workflows/ci.yml    # Typecheck, Vitest, Clippy, Rust tests, npm audit
-└── SECURITY.md                 # Chính sách bảo mật & mô hình mối đe dọa
+You need 64-bit Windows 10 or 11. You do not need an administrator account.
+
+1. Open the [latest release](https://github.com/hoangqui794/BOOST-GAMING/releases/latest).
+2. Under **Assets**, download the file ending in `_x64-setup.exe`.
+3. Run it and follow the steps.
+4. Open **ZapBoost** from the desktop or the Start menu.
+
+**If Windows shows "Windows protected your PC":** the installer is not signed with a paid code-signing certificate, so SmartScreen may warn about it. Make sure you downloaded it from this repository, then choose **More info → Run anyway**. If you would rather not, you can [build it yourself](#build-from-source).
+
+To check your download, compare its SHA-256 hash with the one GitHub shows next to the file:
+
+```powershell
+Get-FileHash .\ZapBoost_0.6.0_x64-setup.exe
 ```
 
-Xem chi tiết nguyên tắc chống hack tại [SECURITY.md](./SECURITY.md).
+### First steps
 
----
+1. On the first start, ZapBoost lists the games it finds from Riot, Steam, Epic Games and Windows.
+2. Go to **Tối ưu hệ thống** (System) and turn on **Chạy cùng Windows** (Start with Windows), so ZapBoost is ready in the tray whenever you open a game.
+3. Play. Boosting starts within a few seconds of the game opening and is undone when you quit.
 
-## Cài đặt môi trường & Chạy trên Windows
+Closing the window keeps ZapBoost running in the system tray. To quit, right-click the tray icon and choose **Thoát hoàn toàn** (Quit).
 
-### 1. Chạy thử giao diện ngay (chỉ cần Node.js 20+)
+### Update
+
+ZapBoost checks for updates when it starts. You can also click **Kiểm tra cập nhật** (Check for updates) at the bottom left. Updates are verified with a signature before they are installed.
+
+ZapBoost was called **RiotBoost** up to version 0.5.5. Updating from RiotBoost replaces the old app and keeps your settings.
+
+### Uninstall
+
+1. In ZapBoost, open **An toàn & hoàn tác** (Safety & undo) and click **Hoàn tác tất cả** (Undo all). Changes such as DNS stay in Windows if you skip this.
+2. Go to Windows **Settings → Apps → Installed apps**, find ZapBoost and choose **Uninstall**.
+
+Settings and history stay in `%LOCALAPPDATA%\ZapBoost`. Delete that folder if you do not want them.
+
+## Features
+
+| Page | What it does |
+|---|---|
+| **Tổng quan** (Overview) | Shows RAM and CPU use, frees RAM, lists installed games and the background apps using the most memory |
+| **Hiệu năng** (Performance) | Records GPU, CPU, temperature and RAM while you play and says what is holding FPS back. GPU readings need an NVIDIA card |
+| **Mạng** (Network) | Measures ping and compares four DNS providers, changes DNS, and sets network priority and TCP options |
+| **Đồ họa game** (Game graphics) | Applies three graphics levels to Riot games, raises a low FPS limit in Teamfight Tactics and assigns the dedicated GPU |
+| **Tối ưu hệ thống** (System) | Controls automatic boosting, junk cleanup, startup apps, power plans and seven optional Windows services |
+| **An toàn & hoàn tác** (Safety & undo) | Lists every active change and restores the original values |
+
+When a game opens, ZapBoost can:
+
+- switch to the High Performance power plan, turn on Game Mode and turn off transparency effects
+- free memory held by background apps once, then leave it alone unless less than 1 GB is free
+- pause unneeded Windows services, if you enable this and run ZapBoost as administrator
+
+You can turn boosting off for individual games outside Riot's.
+
+![Game graphics page with presets for Valorant and Teamfight Tactics](docs/graphics.jpg)
+
+## Good to know
+
+- **Results vary.** A PC with little free RAM or many background apps gains the most. A fast PC may see no difference.
+- **Ping in a match rarely changes.** DNS mainly affects how quickly connections start, and most shooters do not use TCP during play.
+- **Some actions need administrator rights:** DNS, network priority, TCP options and Windows services. Windows asks for permission, then ZapBoost restarts and finishes the job.
+- **Cleanup cannot be undone.** Temporary files are deleted only if they are older than 24 hours, and the Recycle Bin is never selected for you.
+- **You type in the FPS yourself** on the Performance page, because ZapBoost does not read anything from the game.
+
+## Privacy and safety
+
+ZapBoost collects no telemetry. Settings and history stay on your PC. It connects to the internet only to check GitHub for updates and to measure or change DNS.
+
+Riot Vanguard, Riot's games and core Windows processes are on a fixed list that ZapBoost never closes or modifies. ZapBoost is not affiliated with or endorsed by Riot Games.
+
+See [SECURITY.md](SECURITY.md) for the security design and how to report a vulnerability.
+
+## Build from source
+
+You need [Node.js 22](https://nodejs.org), [Rust](https://rustup.rs) and the Microsoft C++ Build Tools:
+
 ```powershell
-npm install
-npm run dev
-# Build & test frontend
-npm run typecheck
-npm test
-npm run build
-```
-
-### 2. Build app desktop `.exe` (Tauri 2 + Rust)
-Trên máy hiện chưa cài Rust / MSVC Build Tools thì cài bằng `winget`:
-```powershell
+winget install --id OpenJS.NodeJS.LTS -e
 winget install --id Rustlang.Rustup -e
 winget install --id Microsoft.VisualStudio.2022.BuildTools -e --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
 ```
-Sau khi mở lại terminal:
+
+Open a new terminal, then:
+
 ```powershell
-npm run tauri:dev     # Chạy cửa sổ desktop dev
-npm run tauri:build   # Đóng gói bản release (.exe / NSIS installer)
+git clone https://github.com/hoangqui794/BOOST-GAMING.git
+cd BOOST-GAMING
+npm ci
+npm run tauri:dev
 ```
 
----
+To create `zapboost.exe` in `src-tauri\target\release`:
 
-## Phát hành & Tự động cập nhật qua GitHub Releases
+```powershell
+npx tauri build --no-bundle
+```
 
-1. Tạo secret trên GitHub repo (`hoangqui794/BOOST-GAMING`) → **Settings → Secrets and variables → Actions**:
-   - Tên secret: `TAURI_SIGNING_PRIVATE_KEY`
-   - Giá trị: nội dung file khóa riêng nằm ngoài repo tại `C:\Users\truon\.tauri\riotboost.key` (**tuyệt đối không commit file này**).
-2. Đẩy mã nguồn lên GitHub:
+To work on the interface only, run `npm run dev` and open `http://localhost:1420`. It uses sample data and changes nothing on your PC.
+
+### Tests
+
+```powershell
+npm run typecheck
+npm test
+cd src-tauri
+cargo test --locked
+cargo clippy --all-targets -- -D warnings
+```
+
+### Project layout
+
+```text
+src/                     React and TypeScript interface
+  pages/                 One file per page
+  lib/ipc.ts             Typed calls to the Rust side, with sample data for the browser
+src-tauri/
+  src/lib.rs             App startup, tray icon and commands
+  src/automation.rs      Watches for games and applies or undoes boosting
+  src/games.rs           Finds installed games
+  src/detector.rs        Finds running games and background apps
+  src/perf.rs            Records hardware load per play session
+  src/graphics.rs        Graphics levels, FPS limit and GPU assignment
+  src/network.rs         Ping, DNS, network priority and TCP options
+  src/cleaner.rs         Junk scan and cleanup
+  src/services.rs        Allow-listed Windows services
+  src/elevation.rs       Restart as administrator
+  src/rollback.rs        Original values, settings and history (SQLite)
+  src/whitelist.rs       Processes that are never touched
+  nsis/hooks.nsh         Upgrade from RiotBoost
+```
+
+### Release a new version
+
+1. Set the same version in `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, `src-tauri/tauri.conf.json` and `src/lib/updater.ts`.
+2. Commit, then push a matching tag:
+
    ```powershell
-   git init
-   git add .
-   git commit -m "chore: release ZapBoost v0.4.0"
-   git branch -M main
-   git remote add origin https://github.com/hoangqui794/BOOST-GAMING.git
-   git push -u origin main
-   ```
-3. Mỗi lần phát hành bản mới (tăng `version` trong `package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, `src/lib/updater.ts`), đẩy tag để GitHub Actions (`.github/workflows/release.yml`) tự build, ký Ed25519 và tạo `latest.json`:
-   ```powershell
-   git tag v0.4.0
-   git push origin v0.4.0
+   git tag v0.6.1
+   git push origin main v0.6.1
    ```
 
----
+GitHub Actions tests, builds and signs the installer, then publishes the release. It needs the repository secret `TAURI_SIGNING_PRIVATE_KEY`, plus `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` if the key has a password. Never commit the key.
 
-## Giấy phép
+## License
 
-MIT License — xem [LICENSE](./LICENSE).
+[MIT](LICENSE)
