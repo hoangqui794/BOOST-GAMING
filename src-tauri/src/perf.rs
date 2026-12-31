@@ -26,7 +26,8 @@ pub struct GpuSample {
     pub usage_percent: Option<f32>,
     pub temperature_c: Option<f32>,
     pub power_w: Option<f32>,
-    /// Watts the laptop currently allows, and the most this GPU supports.
+    /// Watts allowed right now, and the most this GPU supports. Laptops shift the former
+    /// between CPU and GPU every few seconds, so it says nothing about a user setting.
     pub power_limit_w: Option<f32>,
     pub power_max_w: Option<f32>,
     pub power_limited: bool,
@@ -83,17 +84,13 @@ pub struct PerfReport {
 /// Names the first thing holding FPS back, most harmful first.
 pub fn find_bottleneck(s: &PerfSession) -> Bottleneck {
     let gpu = s.gpu_avg.unwrap_or(0.0);
-    let power_reduced = matches!(
-        (s.gpu_power_limit_w, s.gpu_power_max_w),
-        (Some(limit), Some(max)) if limit < max * 0.9
-    );
     if s.ram_free_min_mb < LOW_RAM_MB {
         Bottleneck::Ram
     } else if s.heat_limited_share > 0.3 {
         Bottleneck::Heat
     } else if s.fps_cap_low {
         Bottleneck::FpsCap
-    } else if gpu >= 80.0 && s.power_limited_share > 0.5 && power_reduced {
+    } else if gpu >= 80.0 && s.power_limited_share > 0.5 {
         Bottleneck::GpuPower
     } else if gpu >= 90.0 {
         Bottleneck::Gpu
@@ -273,6 +270,16 @@ impl PerfRecorder {
         })
     }
 
+    /// Stores the current session early, because the app is about to exit.
+    pub fn finish(&self, store: &RollbackStore) {
+        let recording = self
+            .recording
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.take());
+        save_session(recording, store);
+    }
+
     fn tick(&self, sys: &mut System, store: &RollbackStore) {
         let game = self.game.lock().ok().and_then(|g| g.clone());
         let now = RollbackStore::now_unix();
@@ -290,11 +297,7 @@ impl PerfRecorder {
                 previous
             }
         };
-        if let Some(session) = finished.and_then(|r| r.summary(now)) {
-            if session.duration_secs >= MIN_SESSION_SECS {
-                let _ = store.insert_perf_session(&session);
-            }
-        }
+        save_session(finished, store);
         if game.is_none() {
             return;
         }
@@ -309,6 +312,14 @@ impl PerfRecorder {
             if let Some(recording) = guard.as_mut() {
                 recording.add(cpu, ram_free_mb, gpu);
             }
+        }
+    }
+}
+
+fn save_session(recording: Option<Recording>, store: &RollbackStore) {
+    if let Some(session) = recording.and_then(|r| r.summary(RollbackStore::now_unix())) {
+        if session.duration_secs >= MIN_SESSION_SECS {
+            let _ = store.insert_perf_session(&session);
         }
     }
 }
@@ -381,7 +392,7 @@ mod tests {
         assert_eq!(with(|s| s.ram_free_min_mb = 300), Bottleneck::Ram);
         assert_eq!(with(|s| s.heat_limited_share = 0.5), Bottleneck::Heat);
         assert_eq!(with(|s| s.fps_cap_low = true), Bottleneck::FpsCap);
-        assert_eq!(with(|s| s.gpu_power_limit_w = Some(75.0)), Bottleneck::Gpu);
+        assert_eq!(with(|s| s.power_limited_share = 0.2), Bottleneck::Gpu);
         assert_eq!(with(|s| s.gpu_avg = Some(55.0)), Bottleneck::None);
         assert_eq!(
             with(|s| {

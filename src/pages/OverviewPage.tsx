@@ -445,7 +445,8 @@ export function OverviewPage({
                 </td>
                 <td className="text-right whitespace-nowrap">
                   {confirmingApp === proc.name ? (
-                    <span className="inline-flex gap-2">
+                    <span className="inline-flex items-center gap-2">
+                      <span className="text-[13px] text-warn">Mất phần chưa lưu</span>
                       <Button
                         size="sm"
                         onClick={() => setConfirmingApp(null)}

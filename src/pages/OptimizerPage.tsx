@@ -41,6 +41,8 @@ interface OptimizerPageProps {
   safeServices: SafeServiceInfo[];
   isElevated: boolean;
   adminAction: ReactNode;
+  autostart: boolean;
+  onAutostart: (enabled: boolean) => void;
   alwaysAdmin: boolean;
   onAlwaysAdmin: (enabled: boolean) => void;
   onSwitchPowerPlan: (mode: PowerPlanMode) => void;
@@ -93,6 +95,8 @@ export function OptimizerPage({
   safeServices,
   isElevated,
   adminAction,
+  autostart,
+  onAutostart,
   alwaysAdmin,
   onAlwaysAdmin,
   onSwitchPowerPlan,
@@ -108,7 +112,6 @@ export function OptimizerPage({
   const [selectedTargets, setSelectedTargets] = useState<CleanupTarget[]>([
     'user_temp',
     'windows_temp',
-    'recycle_bin',
     'crash_dumps',
     'riot_logs',
   ]);
@@ -189,10 +192,20 @@ export function OptimizerPage({
         ))}
 
       {view === 'auto' && (
-        <Section title="Quyền Admin" actions={adminAction}>
+        <Section title="Cách app khởi động" actions={adminAction}>
+          <SettingRow
+            title="Chạy cùng Windows"
+            note="App chờ sẵn dưới khay hệ thống để tự tăng tốc khi bạn mở game, không hiện cửa sổ."
+          >
+            <Switch label="Chạy cùng Windows" checked={autostart} onChange={onAutostart} />
+          </SettingRow>
           <SettingRow
             title="Luôn mở bằng quyền Admin"
-            note="Windows hỏi một lần mỗi khi mở app, sau đó DNS, QoS, TCP và Windows Service dùng được ngay."
+            note={
+              autostart
+                ? 'Windows hỏi một lần mỗi khi mở app. Bật cùng mục trên thì mỗi lần bật máy đều bị hỏi.'
+                : 'Windows hỏi một lần mỗi khi mở app, sau đó DNS, QoS, TCP và Windows Service dùng được ngay.'
+            }
           >
             <Switch
               label="Luôn mở bằng quyền Admin"

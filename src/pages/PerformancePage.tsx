@@ -33,9 +33,9 @@ const VERDICTS: Record<Bottleneck, { short: string; title: string; advice: strin
     advice: 'Nâng giới hạn FPS trong cài đặt game cho hợp với màn hình.',
   },
   gpu_power: {
-    short: 'GPU thiếu điện',
-    title: 'GPU chưa được cấp đủ điện',
-    advice: 'Cắm sạc và bật chế độ hiệu năng cao trong phần mềm của hãng máy, ví dụ NitroSense.',
+    short: 'GPU chạm trần điện',
+    title: 'GPU đang chạy hết mức máy cho phép',
+    advice: 'Laptop tự chia điện giữa CPU và GPU nên không có nút để tăng. Hạ mức đồ họa để tăng FPS.',
   },
   gpu: {
     short: 'GPU hết sức',
@@ -53,12 +53,6 @@ const VERDICTS: Record<Bottleneck, { short: string; title: string; advice: strin
     advice: 'Nếu FPS vẫn thấp, hãy xem giới hạn FPS hoặc V-Sync trong cài đặt game.',
   },
 };
-
-function powerReduced(s: PerfSession): boolean {
-  return (
-    s.gpuPowerLimitW !== null && s.gpuPowerMaxW !== null && s.gpuPowerLimitW < s.gpuPowerMaxW * 0.9
-  );
-}
 
 /** Saves on Enter or when leaving the field, so typing never fights the 5-second refresh. */
 function FpsInput({ session, onSave }: { session: PerfSession; onSave: (fps: number | null) => void }) {
@@ -125,7 +119,6 @@ export function PerformancePage({ fpsCapNotice, onError }: PerformancePageProps)
   const live = report?.live ?? null;
   const gpu = report?.liveGpu ?? null;
   const sessions = report?.sessions ?? [];
-  const reducedOn = live ?? sessions[0];
 
   const readouts = [
     {
@@ -142,9 +135,7 @@ export function PerformancePage({ fpsCapNotice, onError }: PerformancePageProps)
       label: 'Điện GPU',
       value: gpu?.powerW != null ? `${gpu.powerW.toFixed(0)} W` : '—',
       note:
-        live && live.gpuPowerLimitW !== null && live.gpuPowerMaxW !== null
-          ? `Được cấp ${live.gpuPowerLimitW.toFixed(0)}/${live.gpuPowerMaxW.toFixed(0)} W`
-          : '',
+        gpu?.powerLimitW != null ? `Trần lúc này ${gpu.powerLimitW.toFixed(0)} W, tự thay đổi` : '',
     },
     {
       label: 'CPU',
@@ -191,15 +182,6 @@ export function PerformancePage({ fpsCapNotice, onError }: PerformancePageProps)
         ) : (
           <Empty>Chưa mở game. Vào trận rồi quay lại đây, số liệu có sau khoảng 15 giây.</Empty>
         )}
-        {reducedOn && powerReduced(reducedOn) && reducedOn.bottleneck !== 'gpu_power' && (
-          <div className="mt-4">
-            <Notice tone="warn">
-              GPU chỉ được cấp {reducedOn.gpuPowerLimitW?.toFixed(0)} W, tối đa là{' '}
-              {reducedOn.gpuPowerMaxW?.toFixed(0)} W. Cắm sạc và bật chế độ hiệu năng cao trong phần
-              mềm của hãng máy (ví dụ NitroSense) để GPU chạy mạnh hơn.
-            </Notice>
-          </div>
-        )}
       </Section>
 
       <Section
@@ -230,9 +212,6 @@ export function PerformancePage({ fpsCapNotice, onError }: PerformancePageProps)
                 </td>
                 <td className="num">
                   {s.gpuAvg !== null ? `${s.gpuAvg.toFixed(0)}%` : '—'}
-                  {s.gpuPowerLimitW !== null && (
-                    <span className="block whitespace-nowrap text-mute">{s.gpuPowerLimitW.toFixed(0)} W</span>
-                  )}
                 </td>
                 <td className="num">{s.gpuTempMax !== null ? `${s.gpuTempMax.toFixed(0)}°C` : '—'}</td>
                 <td className="num">{s.cpuAvg.toFixed(0)}%</td>

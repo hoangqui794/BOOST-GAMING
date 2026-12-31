@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
+use crate::autostart;
 use crate::error::{AppError, AppResult};
 use crate::models::{DnsPreset, SafeServiceId};
 use crate::rollback::RollbackStore;
@@ -78,7 +79,7 @@ impl AdminAction {
 /// Blocks until the user answers. The caller must exit once this returns `Ok`.
 #[cfg(windows)]
 #[allow(unsafe_code)]
-pub fn start_elevated_copy(then: Option<AdminAction>) -> AppResult<()> {
+pub fn start_elevated_copy(then: Option<AdminAction>, minimized: bool) -> AppResult<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
@@ -95,6 +96,10 @@ pub fn start_elevated_copy(then: Option<AdminAction>) -> AppResult<()> {
     let mut args = format!("{REPLACES_ARG}{}", std::process::id());
     if let Some(action) = then {
         args.push_str(&format!(" {THEN_ARG}{}", action.to_arg()));
+    }
+    if minimized {
+        args.push(' ');
+        args.push_str(autostart::MINIMIZED_ARG);
     }
     let args = wide(&args);
 
@@ -120,7 +125,7 @@ pub fn start_elevated_copy(then: Option<AdminAction>) -> AppResult<()> {
 }
 
 #[cfg(not(windows))]
-pub fn start_elevated_copy(_then: Option<AdminAction>) -> AppResult<()> {
+pub fn start_elevated_copy(_then: Option<AdminAction>, _minimized: bool) -> AppResult<()> {
     Err(AppError::UnsupportedPlatform)
 }
 
@@ -154,7 +159,7 @@ pub fn elevate_at_start(store: &RollbackStore) -> bool {
     if is_replacement || !always_admin(store) || another_copy_is_running() || is_elevated() {
         return false;
     }
-    start_elevated_copy(None).is_ok()
+    start_elevated_copy(None, autostart::started_minimized()).is_ok()
 }
 
 /// Opening the shortcut again should just show the running window, not prompt.

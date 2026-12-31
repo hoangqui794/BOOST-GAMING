@@ -22,6 +22,9 @@ const MULTIMEDIA_PROFILE_PATH: &str =
 const TCPIP_INTERFACES_PATH: &str =
     r"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces";
 
+const NETWORK_CONNECTIONS_PATH: &str =
+    r"SYSTEM\CurrentControlSet\Control\Network\{4D36E972-E325-11CE-BFC1-08002BE10318}";
+
 const PROBE_PRESETS: &[DnsPreset] = &[
     DnsPreset::Cloudflare,
     DnsPreset::Google,
@@ -592,8 +595,8 @@ pub fn apply_dns_preset(preset: DnsPreset, store: &RollbackStore) -> AppResult<A
             continue;
         }
         let name_arg = format!("name={adapter}");
-        let id =
-            store.record_snapshot("network_dns", adapter, "dhcp_or_previous", preset.label())?;
+        let previous = read_adapter_dns(adapter).join(",");
+        let id = store.record_snapshot("network_dns", adapter, &previous, preset.label())?;
         last_backup = Some(id);
 
         match preset.servers() {
@@ -617,41 +620,10 @@ pub fn apply_dns_preset(preset: DnsPreset, store: &RollbackStore) -> AppResult<A
                 }
             }
             Some((primary, secondary)) => {
-                let addr_primary = format!("address={primary}");
-                let addr_secondary = format!("address={secondary}");
-                let out1 = run_system_binary(
-                    SystemBinary::NetSh,
-                    &[
-                        "interface",
-                        "ipv4",
-                        "set",
-                        "dnsservers",
-                        &name_arg,
-                        "source=static",
-                        &addr_primary,
-                        "register=primary",
-                        "validate=no",
-                    ],
-                )?;
-                if !out1.status.success() {
+                if let Err(err) = set_static_dns(adapter, &[primary.into(), secondary.into()]) {
                     let _ = store.mark_restored(id);
-                    return Err(AppError::Command(format!(
-                        "Failed to set primary DNS on adapter '{adapter}'."
-                    )));
+                    return Err(err);
                 }
-                let _ = run_system_binary(
-                    SystemBinary::NetSh,
-                    &[
-                        "interface",
-                        "ipv4",
-                        "add",
-                        "dnsservers",
-                        &name_arg,
-                        &addr_secondary,
-                        "index=2",
-                        "validate=no",
-                    ],
-                );
             }
         }
         applied += 1;
@@ -670,8 +642,106 @@ pub fn apply_dns_preset(preset: DnsPreset, store: &RollbackStore) -> AppResult<A
     })
 }
 
+/// Adapter GUID for a connection name such as "Wi-Fi".
+#[cfg(windows)]
+fn adapter_guid(adapter: &str) -> Option<String> {
+    let root = RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey_with_flags(NETWORK_CONNECTIONS_PATH, KEY_READ)
+        .ok()?;
+    root.enum_keys().flatten().find(|guid| {
+        is_braced_uuid(guid)
+            && root
+                .open_subkey_with_flags(format!(r"{guid}\Connection"), KEY_READ)
+                .and_then(|key| key.get_value::<String, _>("Name"))
+                .is_ok_and(|name| name == adapter)
+    })
+}
+
+/// Manually set IPv4 DNS servers of an adapter; empty when DHCP supplies them.
+#[cfg(windows)]
+fn read_adapter_dns(adapter: &str) -> Vec<String> {
+    adapter_guid(adapter)
+        .and_then(|guid| {
+            RegKey::predef(HKEY_LOCAL_MACHINE)
+                .open_subkey_with_flags(format!(r"{TCPIP_INTERFACES_PATH}\{guid}"), KEY_READ)
+                .ok()
+        })
+        .and_then(|key| key.get_value::<String, _>("NameServer").ok())
+        .map(|raw| valid_ipv4_list(&raw))
+        .unwrap_or_default()
+}
+
+#[cfg(not(windows))]
+fn read_adapter_dns(_adapter: &str) -> Vec<String> {
+    Vec::new()
+}
+
+/// Keeps only real IPv4 addresses, so stored text can never reach `netsh` as anything else.
+fn valid_ipv4_list(raw: &str) -> Vec<String> {
+    split_dns_servers(raw)
+        .into_iter()
+        .filter(|server| server.parse::<std::net::Ipv4Addr>().is_ok())
+        .collect()
+}
+
+fn set_static_dns(adapter: &str, servers: &[String]) -> AppResult<()> {
+    let name_arg = format!("name={adapter}");
+    for (idx, server) in servers.iter().enumerate() {
+        let address = format!("address={server}");
+        let index = format!("index={}", idx + 1);
+        let args: Vec<&str> = if idx == 0 {
+            vec![
+                "interface",
+                "ipv4",
+                "set",
+                "dnsservers",
+                &name_arg,
+                "source=static",
+                &address,
+                "register=primary",
+                "validate=no",
+            ]
+        } else {
+            vec![
+                "interface",
+                "ipv4",
+                "add",
+                "dnsservers",
+                &name_arg,
+                &address,
+                &index,
+                "validate=no",
+            ]
+        };
+        let out = run_system_binary(SystemBinary::NetSh, &args)?;
+        // Only the first server is essential; a missing backup server still leaves DNS working.
+        if idx == 0 && !out.status.success() {
+            return Err(AppError::Command(format!(
+                "Không đặt được DNS cho card mạng '{adapter}'."
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Puts back the DNS an adapter had before RiotBoost changed it. Snapshots from versions that
+/// did not store the old servers fall back to DHCP.
+pub fn restore_adapter_dns(adapter: &str, previous: &str) -> AppResult<()> {
+    let servers = valid_ipv4_list(previous);
+    if servers.is_empty() {
+        return reset_adapter_dns_to_dhcp_raw(adapter);
+    }
+    if !is_elevated() {
+        return Err(AppError::ElevationRequired);
+    }
+    if !is_safe_adapter_name(adapter) {
+        return Err(AppError::PolicyBlocked("Invalid adapter name.".into()));
+    }
+    set_static_dns(adapter, &servers)
+}
+
 /// Resets DNS on a single validated adapter to DHCP without creating a new rollback snapshot.
-pub fn reset_adapter_dns_to_dhcp_raw(adapter: &str) -> AppResult<()> {
+fn reset_adapter_dns_to_dhcp_raw(adapter: &str) -> AppResult<()> {
     if !is_elevated() {
         return Err(AppError::ElevationRequired);
     }
@@ -742,6 +812,17 @@ pub fn network_preview_changes() -> Vec<PreviewChange> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restores_only_valid_addresses() {
+        assert_eq!(
+            valid_ipv4_list("10.0.0.2, 8.8.8.8"),
+            ["10.0.0.2", "8.8.8.8"]
+        );
+        assert!(valid_ipv4_list("").is_empty());
+        assert!(valid_ipv4_list("dhcp_or_previous").is_empty());
+        assert_eq!(valid_ipv4_list("1.1.1.1 & calc,::1"), ["1.1.1.1"]);
+    }
 
     #[test]
     fn classifies_only_known_dns_server_sets() {

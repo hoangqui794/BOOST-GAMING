@@ -127,6 +127,8 @@ const IN_GAME_MIN_FREE_MB: u64 = 1024;
 const IN_GAME_COOLDOWN_SECS: u64 = 180;
 /// Look for newly installed games every 10 minutes (watcher ticks last 5 seconds).
 const GAME_RESCAN_TICKS: u32 = 120;
+/// Another program may briefly block a service, so keep retrying what could not be undone.
+const RESTORE_RETRY_TICKS: u32 = 12;
 
 fn ram_clean_due(
     settings: &AutomationSettings,
@@ -271,6 +273,9 @@ pub fn start_background_watcher(
                     }
                 }
 
+                if !in_game && ticks % RESTORE_RETRY_TICKS == 0 {
+                    restore_auto_snapshots(&store);
+                }
                 if !in_game && ticks % GAME_RESCAN_TICKS == 0 {
                     games::refresh_watched_games(&monitor, &store);
                 }

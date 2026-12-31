@@ -12,6 +12,7 @@ import {
   closeBackgroundApp,
   flushDnsCache,
   getAlwaysAdmin,
+  getAutostart,
   getGraphicsOverview,
   getNetworkTweaksStatus,
   getProtectedProcessList,
@@ -27,6 +28,7 @@ import {
   scanJunkTargets,
   scanStartupApps,
   setAlwaysAdmin,
+  setAutostart,
   setGameBoost,
   setSafeServiceRunning,
   switchDnsPreset,
@@ -137,6 +139,7 @@ export function App() {
   const [trimming, setTrimming] = useState(false);
   const [relaunching, setRelaunching] = useState(false);
   const [alwaysAdmin, setAlwaysAdminState] = useState(false);
+  const [autostart, setAutostartState] = useState(false);
   const [benchmarking, setBenchmarking] = useState(false);
   const [junkReports, setJunkReports] = useState<JunkCategoryReport[]>([]);
   const [scanningJunk, setScanningJunk] = useState(false);
@@ -324,6 +327,9 @@ export function App() {
     void getAlwaysAdmin()
       .then(setAlwaysAdminState)
       .catch(() => {});
+    void getAutostart()
+      .then(setAutostartState)
+      .catch(() => {});
     void takeStartupAction()
       .then((action) => {
         if (!action) return;
@@ -348,6 +354,22 @@ export function App() {
           enabled
             ? 'Từ lần mở sau, app sẽ xin quyền Admin ngay khi khởi động.'
             : 'App sẽ mở bằng quyền thường.',
+        );
+      } catch (err) {
+        showToast('error', extractErrorMessage(err));
+      }
+    },
+    [showToast],
+  );
+
+  const handleAutostart = useCallback(
+    async (enabled: boolean) => {
+      try {
+        await setAutostart(enabled);
+        setAutostartState(enabled);
+        showToast(
+          'success',
+          enabled ? 'App sẽ tự chạy dưới khay khi bật máy.' : 'App sẽ không tự chạy khi bật máy nữa.',
         );
       } catch (err) {
         showToast('error', extractErrorMessage(err));
@@ -653,6 +675,8 @@ export function App() {
                 scanningStartup={scanningStartup}
                 safeServices={safeServices}
                 adminAction={adminAction}
+                autostart={autostart}
+                onAutostart={(enabled) => void handleAutostart(enabled)}
                 alwaysAdmin={alwaysAdmin}
                 onAlwaysAdmin={(enabled) => void handleAlwaysAdmin(enabled)}
                 isElevated={metrics?.isElevated ?? false}

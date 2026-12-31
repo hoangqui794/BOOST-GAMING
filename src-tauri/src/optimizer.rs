@@ -1,6 +1,3 @@
-use std::fs;
-use std::path::Path;
-
 use crate::error::{AppError, AppResult};
 use crate::models::{ActionResult, PowerPlanMode, PreviewChange};
 use crate::rollback::RollbackStore;
@@ -9,8 +6,32 @@ use crate::security::{is_valid_uuid, run_system_binary, SystemBinary};
 #[cfg(windows)]
 use winreg::{enums::*, RegKey};
 
-/// Reads the active Windows power scheme GUID via parameterized `powercfg.exe /getactivescheme`.
+/// Reads the active Windows power scheme GUID.
 pub fn get_active_power_plan() -> Option<String> {
+    active_power_plan_from_registry().or_else(active_power_plan_from_powercfg)
+}
+
+/// Polled every few seconds, so avoid starting a process for it.
+#[cfg(windows)]
+fn active_power_plan_from_registry() -> Option<String> {
+    let guid: String = RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey_with_flags(
+            r"SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes",
+            KEY_READ,
+        )
+        .ok()?
+        .get_value("ActivePowerScheme")
+        .ok()?;
+    let guid = guid.trim().to_ascii_lowercase();
+    is_valid_uuid(&guid).then_some(guid)
+}
+
+#[cfg(not(windows))]
+fn active_power_plan_from_registry() -> Option<String> {
+    None
+}
+
+fn active_power_plan_from_powercfg() -> Option<String> {
     let output = run_system_binary(SystemBinary::PowerCfg, &["/getactivescheme"]).ok()?;
     if !output.status.success() {
         return None;
@@ -228,75 +249,6 @@ pub fn restore_transparency_raw(_enabled: bool) -> AppResult<()> {
 #[cfg(not(windows))]
 pub fn set_transparency_enabled(_enabled: bool, _store: &RollbackStore) -> AppResult<ActionResult> {
     Err(AppError::UnsupportedPlatform)
-}
-
-/// Safely removes stale temporary files strictly inside the user's `%TEMP%` directory.
-/// Refuses to follow symlinks/reparse points and ignores files currently locked by apps.
-pub fn clean_user_temp(store: &RollbackStore) -> AppResult<ActionResult> {
-    let temp_root = std::env::temp_dir();
-    let canonical_root = fs::canonicalize(&temp_root)?;
-    let (removed_files, freed_bytes) = clean_dir_safe(&canonical_root, &canonical_root, 0);
-
-    let _ = store.log_event(
-        "TEMP_CLEANED",
-        &format!("files={removed_files}, bytes={freed_bytes}"),
-    );
-
-    Ok(ActionResult {
-        ok: true,
-        message: format!(
-            "Đã dọn {} file tạm (~{:.1} MB)",
-            removed_files,
-            freed_bytes as f64 / (1024.0 * 1024.0)
-        ),
-        bytes_freed: Some(freed_bytes),
-        files_removed: Some(removed_files),
-        backup_id: None,
-    })
-}
-
-fn clean_dir_safe(root: &Path, current: &Path, depth: u8) -> (u64, u64) {
-    // Bound recursion depth to avoid stack overflow or extreme I/O.
-    if depth > 4 {
-        return (0, 0);
-    }
-    let Ok(entries) = fs::read_dir(current) else {
-        return (0, 0);
-    };
-
-    let mut files = 0u64;
-    let mut bytes = 0u64;
-
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Ok(meta) = fs::symlink_metadata(&path) else {
-            continue;
-        };
-        // Never traverse symlinks or junctions.
-        if meta.file_type().is_symlink() {
-            continue;
-        }
-        let Ok(canon) = fs::canonicalize(&path) else {
-            continue;
-        };
-        if !canon.starts_with(root) || canon == root {
-            continue;
-        }
-        if meta.is_file() {
-            let size = meta.len();
-            if fs::remove_file(&canon).is_ok() {
-                files += 1;
-                bytes = bytes.saturating_add(size);
-            }
-        } else if meta.is_dir() {
-            let (f, b) = clean_dir_safe(root, &canon, depth + 1);
-            files += f;
-            bytes = bytes.saturating_add(b);
-            let _ = fs::remove_dir(&canon);
-        }
-    }
-
-    (files, bytes)
 }
 
 pub fn optimizer_preview_changes() -> Vec<PreviewChange> {

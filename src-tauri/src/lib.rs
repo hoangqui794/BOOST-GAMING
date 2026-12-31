@@ -1,6 +1,7 @@
 #![deny(unsafe_code)]
 
 pub mod automation;
+pub mod autostart;
 pub mod cleaner;
 pub mod detector;
 pub mod elevation;
@@ -22,7 +23,7 @@ use std::sync::{Arc, Mutex};
 
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{Manager, State, WindowEvent};
+use tauri::{Manager, RunEvent, State, WindowEvent};
 
 use automation::AutomationController;
 use detector::ProcessMonitor;
@@ -48,7 +49,7 @@ pub struct AppState {
     pub startup_action: Mutex<Option<AdminAction>>,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn get_system_metrics(state: State<'_, AppState>) -> AppResult<SystemMetrics> {
     let snap = state.monitor.snapshot()?;
     let mem_pct = if snap.total_mem_mb > 0 {
@@ -73,7 +74,7 @@ fn get_system_metrics(state: State<'_, AppState>) -> AppResult<SystemMetrics> {
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn trim_ram_now(state: State<'_, AppState>) -> AppResult<RamCleanResult> {
     let res = ram::trim_working_sets(&state.monitor, &state.rollback, "manual")?;
     state
@@ -82,7 +83,7 @@ fn trim_ram_now(state: State<'_, AppState>) -> AppResult<RamCleanResult> {
     Ok(res)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn close_background_app(
     process_name: String,
     state: State<'_, AppState>,
@@ -105,12 +106,7 @@ fn close_background_app(
     })
 }
 
-#[tauri::command]
-fn get_automation_status(state: State<'_, AppState>) -> AutomationStatus {
-    state.automation.status()
-}
-
-#[tauri::command]
+#[tauri::command(async)]
 fn update_automation_settings(
     settings: AutomationSettings,
     state: State<'_, AppState>,
@@ -118,27 +114,27 @@ fn update_automation_settings(
     state.automation.update_settings(&state.rollback, settings)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn benchmark_dns_servers() -> Vec<PingBenchmarkResult> {
     network::benchmark_dns(4)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn probe_single_ping(preset: DnsPreset) -> LivePingPoint {
     network::probe_single_ping(preset)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn get_network_tweaks_status() -> NetworkTweaksStatus {
     network::read_network_tweaks_status()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn toggle_game_qos(enabled: bool, state: State<'_, AppState>) -> AppResult<ActionResult> {
     network::set_game_qos_policy(enabled, &state.rollback)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn toggle_network_low_latency(
     enabled: bool,
     state: State<'_, AppState>,
@@ -146,42 +142,37 @@ fn toggle_network_low_latency(
     network::set_network_low_latency_tweaks(enabled, &state.rollback)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn flush_dns_cache(state: State<'_, AppState>) -> AppResult<ActionResult> {
     network::flush_dns(&state.rollback)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn switch_dns_preset(preset: DnsPreset, state: State<'_, AppState>) -> AppResult<ActionResult> {
     network::apply_dns_preset(preset, &state.rollback)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn switch_power_plan(mode: PowerPlanMode, state: State<'_, AppState>) -> AppResult<ActionResult> {
     optimizer::set_power_plan(mode, &state.rollback)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn toggle_game_mode(enabled: bool, state: State<'_, AppState>) -> AppResult<ActionResult> {
     optimizer::set_game_mode_enabled(enabled, &state.rollback)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn toggle_transparency(enabled: bool, state: State<'_, AppState>) -> AppResult<ActionResult> {
     optimizer::set_transparency_enabled(enabled, &state.rollback)
 }
 
-#[tauri::command]
-fn clean_temp_files(state: State<'_, AppState>) -> AppResult<ActionResult> {
-    optimizer::clean_user_temp(&state.rollback)
-}
-
-#[tauri::command]
+#[tauri::command(async)]
 fn scan_junk_targets() -> Vec<JunkCategoryReport> {
     cleaner::scan_junk_targets()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn clean_selected_targets(
     targets: Vec<CleanupTarget>,
     state: State<'_, AppState>,
@@ -189,17 +180,17 @@ fn clean_selected_targets(
     cleaner::clean_selected_targets(targets, &state.monitor, &state.rollback)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn scan_startup_apps() -> Vec<StartupAppEntry> {
     cleaner::scan_startup_apps()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_safe_services() -> Vec<SafeServiceInfo> {
     services::list_safe_services()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn set_safe_service_running(
     id: SafeServiceId,
     running: bool,
@@ -208,12 +199,12 @@ fn set_safe_service_running(
     services::set_safe_service_running(id, running, &state.rollback, "service")
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn get_graphics_overview() -> GraphicsOverview {
     graphics::get_graphics_overview()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn apply_high_perf_gpu_for_game(
     game: GameId,
     state: State<'_, AppState>,
@@ -221,7 +212,7 @@ fn apply_high_perf_gpu_for_game(
     graphics::apply_high_perf_gpu_for_game(game, &state.rollback)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn apply_game_graphics_preset(
     game: GameId,
     preset: GraphicsPreset,
@@ -244,7 +235,7 @@ fn set_game_boost(name: String, enabled: bool, state: State<'_, AppState>) -> Ap
     games::set_game_boost(&name, enabled, &state.monitor, &state.rollback)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn raise_tft_frame_cap(state: State<'_, AppState>) -> AppResult<ActionResult> {
     if state.monitor.is_game_running(GameId::TeamfightTactics)? {
         return Err(AppError::GameRunning);
@@ -252,13 +243,13 @@ fn raise_tft_frame_cap(state: State<'_, AppState>) -> AppResult<ActionResult> {
     graphics::raise_tft_frame_cap(&state.rollback)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn get_performance_report(state: State<'_, AppState>) -> AppResult<PerfReport> {
     state.perf.report(&state.rollback)
 }
 
 /// Stores the FPS the player read from the in-game counter. `None` clears it.
-#[tauri::command]
+#[tauri::command(async)]
 fn set_session_fps(id: i64, fps: Option<u32>, state: State<'_, AppState>) -> AppResult<()> {
     if fps.is_some_and(|value| !(1..=1000).contains(&value)) {
         return Err(AppError::InvalidInput("FPS phải từ 1 đến 1000.".into()));
@@ -266,12 +257,12 @@ fn set_session_fps(id: i64, fps: Option<u32>, state: State<'_, AppState>) -> App
     state.rollback.set_perf_session_fps(id, fps)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn get_rollback_entries(state: State<'_, AppState>) -> AppResult<Vec<RollbackEntry>> {
     state.rollback.list_active()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn restore_all_snapshots(state: State<'_, AppState>) -> AppResult<ActionResult> {
     let entries = state.rollback.list_active()?;
     let mut restored = 0usize;
@@ -301,7 +292,7 @@ fn restore_all_snapshots(state: State<'_, AppState>) -> AppResult<ActionResult> 
                 }
             }
             "network_dns" => {
-                if network::reset_adapter_dns_to_dhcp_raw(&entry.tweak_key).is_ok() {
+                if network::restore_adapter_dns(&entry.tweak_key, &entry.previous_value).is_ok() {
                     state.rollback.mark_restored(entry.id)?;
                     restored += 1;
                 }
@@ -395,14 +386,14 @@ fn restore_all_snapshots(state: State<'_, AppState>) -> AppResult<ActionResult> 
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn preview_all_changes() -> Vec<PreviewChange> {
     let mut list = optimizer::optimizer_preview_changes();
     list.extend(network::network_preview_changes());
     list
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn get_protected_process_list() -> Vec<&'static str> {
     whitelist::PROTECTED_PROCESSES.to_vec()
 }
@@ -410,13 +401,13 @@ fn get_protected_process_list() -> Vec<&'static str> {
 /// Runs off the main thread because the UAC prompt blocks until the user answers.
 #[tauri::command(async)]
 fn relaunch_as_admin(then: Option<AdminAction>, app: tauri::AppHandle) -> AppResult<()> {
-    elevation::start_elevated_copy(then)?;
+    elevation::start_elevated_copy(then, false)?;
     app.exit(0);
     Ok(())
 }
 
 /// The action the user asked for just before the app restarted as Administrator.
-#[tauri::command]
+#[tauri::command(async)]
 fn take_startup_action(state: State<'_, AppState>) -> AppResult<Option<AdminAction>> {
     let action = state
         .startup_action
@@ -426,12 +417,22 @@ fn take_startup_action(state: State<'_, AppState>) -> AppResult<Option<AdminActi
     Ok(action.filter(|_| is_elevated()))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
+fn get_autostart() -> bool {
+    autostart::is_enabled()
+}
+
+#[tauri::command(async)]
+fn set_autostart(enabled: bool) -> AppResult<()> {
+    autostart::set_enabled(enabled)
+}
+
+#[tauri::command(async)]
 fn get_always_admin(state: State<'_, AppState>) -> bool {
     elevation::always_admin(&state.rollback)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn set_always_admin(enabled: bool, state: State<'_, AppState>) -> AppResult<()> {
     elevation::set_always_admin(&state.rollback, enabled)
 }
@@ -443,7 +444,7 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
 
     let mut builder = TrayIconBuilder::new()
         .menu(&menu)
-        .tooltip("RiotBoost v0.5 — Auto-Boost, Auto-RAM & Services")
+        .tooltip("RiotBoost")
         .on_menu_event(|app, event| match event.id.as_ref() {
             "show" => {
                 if let Some(window) = app.get_webview_window("main") {
@@ -515,6 +516,13 @@ pub fn run() {
         })
         .setup(move |app| {
             setup_tray(app)?;
+            // The window is created hidden, so a start at sign-in never flashes on screen.
+            if !autostart::started_minimized() {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
+            }
             automation::recover_stale_auto_boost(&watcher_monitor, &watcher_rollback);
             perf::start_recorder(Arc::clone(&watcher_perf), Arc::clone(&watcher_rollback));
             automation::start_background_watcher(
@@ -537,7 +545,6 @@ pub fn run() {
             get_system_metrics,
             trim_ram_now,
             close_background_app,
-            get_automation_status,
             update_automation_settings,
             benchmark_dns_servers,
             probe_single_ping,
@@ -549,7 +556,6 @@ pub fn run() {
             switch_power_plan,
             toggle_game_mode,
             toggle_transparency,
-            clean_temp_files,
             scan_junk_targets,
             clean_selected_targets,
             scan_startup_apps,
@@ -564,6 +570,8 @@ pub fn run() {
             get_protected_process_list,
             relaunch_as_admin,
             take_startup_action,
+            get_autostart,
+            set_autostart,
             get_always_admin,
             set_always_admin,
             scan_installed_games,
@@ -572,6 +580,14 @@ pub fn run() {
             get_performance_report,
             set_session_fps,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running RiotBoost");
+        .build(tauri::generate_context!())
+        .expect("error while starting RiotBoost")
+        .run(|app, event| {
+            // Never leave the PC in its boosted state once nobody is there to undo it.
+            if let RunEvent::Exit = event {
+                let state = app.state::<AppState>();
+                state.perf.finish(&state.rollback);
+                automation::restore_auto_snapshots(&state.rollback);
+            }
+        });
 }

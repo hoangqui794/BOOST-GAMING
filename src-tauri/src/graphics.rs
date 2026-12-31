@@ -2,6 +2,8 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use crate::error::{AppError, AppResult};
 use crate::models::{ActionResult, GameId, GpuInfo, GraphicsOverview, GraphicsPreset};
@@ -34,6 +36,24 @@ pub fn read_hags_enabled() -> Option<bool> {
 
 /// Static, zero-interpolation read-only CIM query to list GPU adapters & refresh rates.
 pub fn detect_gpus() -> Vec<GpuInfo> {
+    // The query takes about a second, while every action in the UI asks for this again.
+    static CACHE: Mutex<Option<(Instant, Vec<GpuInfo>)>> = Mutex::new(None);
+    let Ok(mut cache) = CACHE.lock() else {
+        return query_gpus();
+    };
+    match &*cache {
+        Some((at, gpus)) if at.elapsed() < GPU_CACHE_TTL && !gpus.is_empty() => gpus.clone(),
+        _ => {
+            let gpus = query_gpus();
+            *cache = Some((Instant::now(), gpus.clone()));
+            gpus
+        }
+    }
+}
+
+const GPU_CACHE_TTL: Duration = Duration::from_secs(60);
+
+fn query_gpus() -> Vec<GpuInfo> {
     const STATIC_QUERY: &str = "Get-CimInstance Win32_VideoController | Select-Object Name,DriverVersion,CurrentRefreshRate,MaxRefreshRate,CurrentHorizontalResolution,CurrentVerticalResolution | ConvertTo-Json -Compress";
     let Ok(output) = run_system_binary(
         SystemBinary::PowerShellReadOnly,
@@ -138,8 +158,9 @@ fn read_riot_install_dirs() -> Vec<PathBuf> {
     let Some(map) = json.get("associated_client").and_then(|v| v.as_object()) else {
         return Vec::new();
     };
+    // Riot writes forward slashes, but Windows matches GPU preferences by exact path text.
     map.keys()
-        .map(PathBuf::from)
+        .map(|dir| PathBuf::from(dir.replace('/', "\\")))
         .filter(|p| p.is_dir() && !is_symlink(p))
         .collect()
 }

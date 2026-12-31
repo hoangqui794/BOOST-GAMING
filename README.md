@@ -1,16 +1,19 @@
-# RiotBoost (Open-Source MVP)
+# RiotBoost
 
 Phần mềm desktop **Tauri 2 (Rust + React/TypeScript/Tailwind)** siêu nhẹ, mã nguồn mở, hỗ trợ **tối ưu hệ thống, tối ưu đồ họa, và boost mạng nội bộ Windows** cho **Valorant**, **Liên Minh Huyền Thoại (LoL)** và **Đấu Trường Chân Lý (TFT)** — an toàn với **Riot Vanguard** và thiết kế theo mô hình bảo mật nhiều lớp (**Defense-in-Depth**).
 
 ---
 
-## Tính năng đã triển khai (v0.4.0)
+## Tính năng chính
 
-- **Tổng quan & Phát hiện game Riot**: Theo dõi CPU/RAM thời gian thực, tự phát hiện `VALORANT-Win64-Shipping.exe` và `League of Legends.exe`, liệt kê app nền ngốn RAM/tăng tốc GPU (tự động loại trừ Vanguard & tiến trình hệ thống).
-- **Boost Mạng nội bộ**: Đo Ping / Jitter / Packet Loss TCP tới 4 DNS phổ biến (Cloudflare, Google, Quad9, OpenDNS — không cần Admin), Flush DNS (`ipconfig /flushdns`), và đổi DNS theo danh sách enum cố định (`netsh.exe`, cần Admin).
-- **Tối ưu Đồ họa Game**: Đọc thông tin GPU/Driver, **cảnh báo nếu màn hình chạy dưới tần số quét tối đa** (VD: 60Hz trên màn 144Hz), bật/tắt Game Mode & hiệu ứng trong suốt Windows, kiểm tra HAGS, và áp dụng preset đồ họa hợp lệ (`Competitive FPS` / `Balanced` / `Quality`) cho `GameUserSettings.ini` (Valorant) và `game.cfg` (LoL/TFT) khi game đã tắt kèm backup bản gốc.
-- **Tối ưu Hệ thống**: Chuyển Power Plan (`High Performance`, `Balanced`, `Power Saver`), dọn `%TEMP%` an toàn (chặn symlink/junction), bảng **Dry-Run Preview** minh bạch 100% lệnh.
-- **An toàn & Rollback**: Lưu snapshot vào SQLite cục bộ (`%LOCALAPPDATA%\RiotBoost\state.db`) bằng parameterized queries, khôi phục 1 chạm, ẩn xuống System Tray để giảm CPU/RAM tối đa khi đang chơi.
+- **Tổng quan**: RAM/CPU theo thời gian thực, dọn RAM, app nền ngốn RAM, và danh sách game trong máy (Riot, Steam, Epic, game Windows nhận diện).
+- **Auto-Boost cho mọi game**: tự bật Power Plan High Performance và Game Mode, tắt hiệu ứng trong suốt khi mở game; tự hoàn tác khi thoát game hoặc thoát app. Có công tắc riêng cho từng game.
+- **Hiệu năng trong trận**: ghi tải GPU (NVIDIA), CPU, nhiệt độ, RAM của mỗi lần chơi và cho biết cái gì đang giữ FPS lại. FPS do người chơi tự nhập; app không đọc vào game.
+- **Mạng**: đo ping/jitter và tốc độ 4 DNS, đổi DNS, QoS DSCP 46, TCP độ trễ thấp.
+- **Đồ họa game Riot**: 3 mức đồ họa cho Valorant, TFT, LoL; phát hiện và nâng giới hạn FPS thấp của TFT; gán GPU rời. File gốc luôn được sao lưu.
+- **Tối ưu hệ thống**: dọn rác (file tạm chỉ xóa khi cũ hơn 24 giờ), xem app khởi động, tạm dừng 7 Windows Service trong danh sách cho phép, chạy cùng Windows.
+- **Quyền Admin khi cần**: việc nào cần thì Windows hỏi quyền, app mở lại rồi tự làm tiếp.
+- **An toàn & hoàn tác**: giá trị gốc lưu trong SQLite cục bộ, khôi phục bằng một nút.
 
 ---
 
@@ -22,8 +25,8 @@ riotboost/
 │   ├── components/Sidebar.tsx
 │   ├── lib/ipc.ts              # Typed Tauri invoke wrappers (+ safe browser preview)
 │   ├── lib/format.ts           # Pure helpers + unit tests (Vitest)
-│   └── pages/                  # Overview, Network, Graphics, Optimizer, Security
-├── src-tauri/                  # Rust Core (#![forbid(unsafe_code)])
+│   └── pages/                  # Overview, Performance, Network, Graphics, Optimizer, Security
+├── src-tauri/                  # Rust Core (#![deny(unsafe_code)], xem SECURITY.md)
 │   ├── capabilities/default.json # Least-privilege: NO shell/fs/http/wildcard perms
 │   ├── tauri.conf.json         # Strict CSP, freezePrototype, withGlobalTauri: false
 │   └── src/
@@ -31,7 +34,13 @@ riotboost/
 │       ├── security.rs         # System32 allow-list, UUID/path checks, atomic write
 │       ├── rollback.rs         # Parameterized SQLite snapshot store & audit logs
 │       ├── detector.rs         # Process monitor (sysinfo)
-│       ├── optimizer.rs        # PowerPlan, Game Mode, Transparency, safe %TEMP%
+│       ├── games.rs            # Installed-game scan (Riot, Steam, Epic, Windows)
+│       ├── automation.rs       # Auto-Boost & Auto-RAM watcher
+│       ├── perf.rs             # Per-session hardware recording
+│       ├── elevation.rs        # Restart as administrator (UAC)
+│       ├── autostart.rs        # Start with Windows
+│       ├── cleaner.rs          # Junk scan & cleanup
+│       ├── optimizer.rs        # PowerPlan, Game Mode, Transparency
 │       ├── graphics.rs         # GPU/Hz probe, HAGS, safe INI preset patcher
 │       ├── network.rs          # TCP DNS benchmark, Flush DNS, enum DNS switch
 │       └── lib.rs              # Tray icon, single-instance, typed IPC handlers

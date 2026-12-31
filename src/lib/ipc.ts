@@ -236,11 +236,6 @@ export async function closeBackgroundApp(processName: string): Promise<ActionRes
   return invoke<ActionResult>('close_background_app', { processName });
 }
 
-export async function getAutomationStatus(): Promise<AutomationStatus> {
-  if (!isTauriRuntime()) return DEMO_AUTOMATION;
-  return invoke<AutomationStatus>('get_automation_status');
-}
-
 export async function updateAutomationSettings(
   settings: AutomationSettings,
 ): Promise<AutomationStatus> {
@@ -320,16 +315,11 @@ export async function toggleTransparency(enabled: boolean): Promise<ActionResult
   return invoke<ActionResult>('toggle_transparency', { enabled });
 }
 
-export async function cleanTempFiles(): Promise<ActionResult> {
-  if (!isTauriRuntime()) return demoNoop('Đã mô phỏng dọn %TEMP% an toàn');
-  return invoke<ActionResult>('clean_temp_files');
-}
-
 const DEMO_JUNK_REPORTS: JunkCategoryReport[] = [
   {
     id: 'user_temp',
     label: 'File tạm người dùng (%TEMP%)',
-    description: 'Bộ nhớ đệm tạm do ứng dụng tạo ra; bỏ qua file đang mở và symlink.',
+    description: 'File tạm cũ hơn 24 giờ do ứng dụng để lại; bỏ qua file đang mở.',
     bytes: 428 * 1024 * 1024,
     fileCount: 312,
     recommendedDefault: true,
@@ -339,7 +329,7 @@ const DEMO_JUNK_REPORTS: JunkCategoryReport[] = [
   {
     id: 'windows_temp',
     label: 'File tạm Windows (C:\\Windows\\Temp)',
-    description: 'File tạm cấp hệ thống (một số file cần quyền Admin mới xóa được).',
+    description: 'File tạm hệ thống cũ hơn 24 giờ (một số file cần quyền Admin mới xóa được).',
     bytes: 96 * 1024 * 1024,
     fileCount: 41,
     recommendedDefault: true,
@@ -352,7 +342,7 @@ const DEMO_JUNK_REPORTS: JunkCategoryReport[] = [
     description: 'Xóa toàn bộ các file đã bỏ vào Thùng rác trên các ổ đĩa.',
     bytes: 1.42 * 1024 * 1024 * 1024,
     fileCount: 19,
-    recommendedDefault: true,
+    recommendedDefault: false,
     requiresGameClosed: false,
     warning: 'Sẽ xóa vĩnh viễn toàn bộ file đang nằm trong Thùng rác.',
   },
@@ -614,6 +604,21 @@ export async function relaunchAsAdmin(then: AdminAction | null = null): Promise<
 export async function takeStartupAction(): Promise<AdminAction | null> {
   if (!isTauriRuntime()) return null;
   return invoke<AdminAction | null>('take_startup_action');
+}
+
+let demoAutostart = false;
+
+export async function getAutostart(): Promise<boolean> {
+  if (!isTauriRuntime()) return demoAutostart;
+  return invoke<boolean>('get_autostart');
+}
+
+export async function setAutostart(enabled: boolean): Promise<void> {
+  if (!isTauriRuntime()) {
+    demoAutostart = enabled;
+    return;
+  }
+  await invoke('set_autostart', { enabled });
 }
 
 let demoAlwaysAdmin = false;

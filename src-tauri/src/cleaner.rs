@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use crate::detector::ProcessMonitor;
 use crate::error::{AppError, AppResult};
@@ -72,7 +73,29 @@ fn target_directories(target: CleanupTarget) -> Vec<PathBuf> {
     }
 }
 
-fn scan_dir_safe(root: &Path, current: &Path, depth: u8) -> (u64, u64) {
+/// Temporary files younger than this may belong to a running app or installer.
+const MIN_TEMP_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+
+fn minimum_age(target: CleanupTarget) -> Duration {
+    match target {
+        CleanupTarget::UserTemp | CleanupTarget::WindowsTemp => MIN_TEMP_AGE,
+        _ => Duration::ZERO,
+    }
+}
+
+/// Uses the later of creation and modification: unpacked files keep their old modified date.
+fn is_old_enough(meta: &fs::Metadata, min_age: Duration, now: SystemTime) -> bool {
+    if min_age.is_zero() {
+        return true;
+    }
+    let newest = [meta.modified().ok(), meta.created().ok()]
+        .into_iter()
+        .flatten()
+        .max();
+    newest.is_some_and(|time| now.duration_since(time).is_ok_and(|age| age >= min_age))
+}
+
+fn scan_dir_safe(root: &Path, current: &Path, min_age: Duration, depth: u8) -> (u64, u64) {
     if depth > 5 {
         return (0, 0);
     }
@@ -80,6 +103,7 @@ fn scan_dir_safe(root: &Path, current: &Path, depth: u8) -> (u64, u64) {
         return (0, 0);
     };
 
+    let now = SystemTime::now();
     let mut files = 0u64;
     let mut bytes = 0u64;
 
@@ -98,10 +122,13 @@ fn scan_dir_safe(root: &Path, current: &Path, depth: u8) -> (u64, u64) {
             continue;
         }
         if meta.is_file() {
+            if !is_old_enough(&meta, min_age, now) {
+                continue;
+            }
             files = files.saturating_add(1);
             bytes = bytes.saturating_add(meta.len());
         } else if meta.is_dir() {
-            let (f, b) = scan_dir_safe(root, &canon, depth + 1);
+            let (f, b) = scan_dir_safe(root, &canon, min_age, depth + 1);
             files = files.saturating_add(f);
             bytes = bytes.saturating_add(b);
         }
@@ -110,7 +137,7 @@ fn scan_dir_safe(root: &Path, current: &Path, depth: u8) -> (u64, u64) {
     (files, bytes)
 }
 
-fn clean_dir_safe(root: &Path, current: &Path, depth: u8) -> (u64, u64) {
+fn clean_dir_safe(root: &Path, current: &Path, min_age: Duration, depth: u8) -> (u64, u64) {
     if depth > 5 {
         return (0, 0);
     }
@@ -118,6 +145,7 @@ fn clean_dir_safe(root: &Path, current: &Path, depth: u8) -> (u64, u64) {
         return (0, 0);
     };
 
+    let now = SystemTime::now();
     let mut files = 0u64;
     let mut bytes = 0u64;
 
@@ -136,16 +164,21 @@ fn clean_dir_safe(root: &Path, current: &Path, depth: u8) -> (u64, u64) {
             continue;
         }
         if meta.is_file() {
+            if !is_old_enough(&meta, min_age, now) {
+                continue;
+            }
             let size = meta.len();
             if fs::remove_file(&canon).is_ok() {
                 files = files.saturating_add(1);
                 bytes = bytes.saturating_add(size);
             }
         } else if meta.is_dir() {
-            let (f, b) = clean_dir_safe(root, &canon, depth + 1);
+            let (f, b) = clean_dir_safe(root, &canon, min_age, depth + 1);
             files = files.saturating_add(f);
             bytes = bytes.saturating_add(b);
-            let _ = fs::remove_dir(&canon);
+            if is_old_enough(&meta, min_age, now) {
+                let _ = fs::remove_dir(&canon);
+            }
         }
     }
 
@@ -225,7 +258,7 @@ fn scan_target_stats(target: CleanupTarget) -> (u64, u64) {
             continue;
         }
         if let Ok(canon_root) = fs::canonicalize(&dir) {
-            let (f, b) = scan_dir_safe(&canon_root, &canon_root, 0);
+            let (f, b) = scan_dir_safe(&canon_root, &canon_root, minimum_age(target), 0);
             total_files = total_files.saturating_add(f);
             total_bytes = total_bytes.saturating_add(b);
         }
@@ -248,7 +281,7 @@ pub fn scan_junk_targets() -> Vec<JunkCategoryReport> {
         JunkSpec {
             id: CleanupTarget::UserTemp,
             label: "File tạm người dùng (%TEMP%)",
-            description: "Bộ nhớ đệm tạm do ứng dụng tạo ra; bỏ qua file đang mở và symlink.",
+            description: "File tạm cũ hơn 24 giờ do ứng dụng để lại; bỏ qua file đang mở.",
             recommended_default: true,
             requires_game_closed: false,
             warning: None,
@@ -256,7 +289,8 @@ pub fn scan_junk_targets() -> Vec<JunkCategoryReport> {
         JunkSpec {
             id: CleanupTarget::WindowsTemp,
             label: "File tạm Windows (C:\\Windows\\Temp)",
-            description: "File tạm cấp hệ thống (một số file cần quyền Admin mới xóa được).",
+            description:
+                "File tạm hệ thống cũ hơn 24 giờ (một số file cần quyền Admin mới xóa được).",
             recommended_default: true,
             requires_game_closed: false,
             warning: None,
@@ -265,7 +299,7 @@ pub fn scan_junk_targets() -> Vec<JunkCategoryReport> {
             id: CleanupTarget::RecycleBin,
             label: "Thùng rác Windows (Recycle Bin)",
             description: "Xóa toàn bộ các file đã bỏ vào Thùng rác trên các ổ đĩa.",
-            recommended_default: true,
+            recommended_default: false,
             requires_game_closed: false,
             warning: Some("Sẽ xóa vĩnh viễn toàn bộ file đang nằm trong Thùng rác."),
         },
@@ -356,7 +390,8 @@ pub fn clean_selected_targets(
                         continue;
                     }
                     if let Ok(canon_root) = fs::canonicalize(&dir) {
-                        let (f, b) = clean_dir_safe(&canon_root, &canon_root, 0);
+                        let (f, b) =
+                            clean_dir_safe(&canon_root, &canon_root, minimum_age(*other), 0);
                         total_files = total_files.saturating_add(f);
                         total_bytes = total_bytes.saturating_add(b);
                     }
@@ -447,7 +482,7 @@ pub fn scan_startup_apps() -> Vec<StartupAppEntry> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use std::time::UNIX_EPOCH;
 
     #[test]
     fn scans_and_cleans_isolated_temp_directory_safely() {
@@ -462,15 +497,15 @@ mod tests {
         fs::write(nested.join("b.log"), vec![1u8; 250]).expect("write b");
 
         let canon = fs::canonicalize(&root).expect("canonicalize");
-        let (found_files, found_bytes) = scan_dir_safe(&canon, &canon, 0);
+        let (found_files, found_bytes) = scan_dir_safe(&canon, &canon, Duration::ZERO, 0);
         assert_eq!(found_files, 2);
         assert_eq!(found_bytes, 350);
 
-        let (removed_files, freed_bytes) = clean_dir_safe(&canon, &canon, 0);
+        let (removed_files, freed_bytes) = clean_dir_safe(&canon, &canon, Duration::ZERO, 0);
         assert_eq!(removed_files, 2);
         assert_eq!(freed_bytes, 350);
 
-        let (after_files, _) = scan_dir_safe(&canon, &canon, 0);
+        let (after_files, _) = scan_dir_safe(&canon, &canon, Duration::ZERO, 0);
         assert_eq!(after_files, 0);
         let _ = fs::remove_dir_all(&root);
     }
@@ -495,5 +530,31 @@ mod tests {
         let store = RollbackStore::open_in_memory().expect("in-memory db");
         let err = clean_selected_targets(vec![], &monitor, &store);
         assert!(matches!(err, Err(AppError::InvalidInput(_))));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn keeps_temporary_files_from_the_last_day() {
+        use std::os::windows::fs::FileTimesExt;
+
+        let root = std::env::temp_dir().join(format!("riotboost-age-{}", std::process::id()));
+        fs::create_dir_all(&root).expect("test dir");
+        let root = fs::canonicalize(&root).expect("canonical");
+        let old_time = SystemTime::now() - Duration::from_secs(48 * 60 * 60);
+        let write = |name: &str, times: fs::FileTimes| {
+            let file = fs::File::create(root.join(name)).expect("create");
+            file.set_times(times).expect("times");
+        };
+        let old = fs::FileTimes::new().set_modified(old_time);
+        write("old.tmp", old.set_created(old_time));
+        // Just unpacked by an installer: old modified date, but created now.
+        write("unpacked.dll", old);
+        write("new.tmp", fs::FileTimes::new());
+
+        assert_eq!(scan_dir_safe(&root, &root, MIN_TEMP_AGE, 0).0, 1);
+        assert_eq!(clean_dir_safe(&root, &root, MIN_TEMP_AGE, 0).0, 1);
+        assert!(!root.join("old.tmp").exists());
+        assert!(root.join("unpacked.dll").exists() && root.join("new.tmp").exists());
+        fs::remove_dir_all(&root).expect("cleanup");
     }
 }

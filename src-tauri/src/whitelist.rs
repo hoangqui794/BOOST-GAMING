@@ -9,6 +9,7 @@ pub const PROTECTED_PROCESSES: &[&str] = &[
     "riotclientservices.exe",
     "riotclientcrashhandler.exe",
     "riotclientux.exe",
+    "riot client.exe",
     "valorant.exe",
     "valorant-win64-shipping.exe",
     "tftclient.exe",
@@ -42,6 +43,15 @@ pub const PROTECTED_PROCESSES: &[&str] = &[
     "ctfmon.exe",
     "msmpeng.exe",
     "securityhealthservice.exe",
+    "nissrv.exe",
+    "shellexperiencehost.exe",
+    "startmenuexperiencehost.exe",
+    "searchhost.exe",
+    "textinputhost.exe",
+    "runtimebroker.exe",
+    "applicationframehost.exe",
+    "lockapp.exe",
+    "taskmgr.exe",
     // Self
     "riotboost.exe",
 ];
@@ -87,6 +97,7 @@ mod tests {
         assert!(is_protected_process("VALORANT-Win64-Shipping.exe"));
         assert!(is_protected_process("TFTClient-Win64-Shipping.exe"));
         assert!(is_protected_process("TFTClient.exe"));
+        assert!(is_protected_process("Riot Client.exe"));
         assert!(is_protected_process("League of Legends.exe"));
         assert!(is_protected_process("RiotClientServices.exe"));
         assert!(is_protected_process("csrss.exe"));

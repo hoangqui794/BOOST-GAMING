@@ -160,11 +160,11 @@ pub fn safe_atomic_write(target: &Path, content: &str) -> AppResult<()> {
     file.sync_all()?;
     drop(file);
 
-    // Windows fs::rename replaces cleanly when removing target first? Actually remove backup is already saved.
-    if target.exists() {
-        let _ = fs::remove_file(target);
+    // Replaces an existing file in one step, so the target is never missing.
+    if let Err(err) = fs::rename(&tmp_path, target) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err.into());
     }
-    fs::rename(&tmp_path, target)?;
     Ok(())
 }
 
@@ -214,6 +214,18 @@ pub fn is_elevated() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replaces_an_existing_file_without_leftovers() {
+        let dir = std::env::temp_dir().join(format!("riotboost-atomic-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("test dir");
+        let target = dir.join("game.ini");
+        safe_atomic_write(&target, "one").expect("create");
+        safe_atomic_write(&target, "two").expect("replace");
+        assert_eq!(fs::read_to_string(&target).expect("read"), "two");
+        assert_eq!(fs::read_dir(&dir).expect("list").count(), 1);
+        fs::remove_dir_all(&dir).expect("cleanup");
+    }
 
     #[test]
     fn validates_uuids_strictly() {
