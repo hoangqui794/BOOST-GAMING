@@ -5,7 +5,7 @@ RiotBoost is an open-source desktop utility that interacts with Windows settings
 ## Core Security Guarantees
 
 1. **Scoped `unsafe` Rust (`#![deny(unsafe_code)]`)**
-   - `unsafe` is denied crate-wide (`src-tauri/src/lib.rs`, `src-tauri/src/main.rs`), except isolated, audited Win32 FFI helpers: `SetProcessWorkingSetSize` and read-only `K32GetPerformanceInfo` in `src-tauri/src/ram.rs` (only non-protected PIDs filtered by `whitelist.rs`), and `SHQueryRecycleBinW` / `SHEmptyRecycleBinW` in `src-tauri/src/cleaner.rs` (explicit confirmation required).
+   - `unsafe` is denied crate-wide (`src-tauri/src/lib.rs`, `src-tauri/src/main.rs`), except isolated, audited Win32 FFI helpers: `SetProcessWorkingSetSize` and read-only `K32GetPerformanceInfo` in `src-tauri/src/ram.rs` (only non-protected PIDs filtered by `whitelist.rs`), and `SHQueryRecycleBinW` / `SHEmptyRecycleBinW` in `src-tauri/src/cleaner.rs` (explicit confirmation required), and `ShellExecuteW` in `src-tauri/src/elevation.rs` (restarts RiotBoost's own executable through the Windows UAC prompt; takes no input from the frontend).
    - Windows service controls in `src-tauri/src/services.rs` accept strictly the 7-item `SafeServiceId` allow-list via `sc.exe` — impossible to pause or stop `vgc`, `WinDefend`, `Dhcp`, or core OS services.
 2. **Strict Tauri 2 Least-Privilege Capabilities**
    - `withGlobalTauri: false` prevents exposing Tauri internals to `window`.

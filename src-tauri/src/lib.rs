@@ -3,6 +3,7 @@
 pub mod automation;
 pub mod cleaner;
 pub mod detector;
+pub mod elevation;
 pub mod error;
 pub mod graphics;
 pub mod models;
@@ -365,6 +366,14 @@ fn get_protected_process_list() -> Vec<&'static str> {
     whitelist::PROTECTED_PROCESSES.to_vec()
 }
 
+/// Runs off the main thread because the UAC prompt blocks until the user answers.
+#[tauri::command(async)]
+fn relaunch_as_admin(app: tauri::AppHandle) -> AppResult<()> {
+    elevation::start_elevated_copy()?;
+    app.exit(0);
+    Ok(())
+}
+
 fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
     let show_item = MenuItem::with_id(app, "show", "Mở RiotBoost", true, None::<&str>)?;
     let quit_item = MenuItem::with_id(app, "quit", "Thoát hoàn toàn", true, None::<&str>)?;
@@ -407,6 +416,8 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
 }
 
 pub fn run() {
+    elevation::wait_for_replaced_instance();
+
     let data_dir = app_data_dir().expect("failed to initialize RiotBoost data directory");
     let db_path = data_dir.join("state.db");
     let rollback =
@@ -479,6 +490,7 @@ pub fn run() {
             restore_all_snapshots,
             preview_all_changes,
             get_protected_process_list,
+            relaunch_as_admin,
         ])
         .run(tauri::generate_context!())
         .expect("error while running RiotBoost");

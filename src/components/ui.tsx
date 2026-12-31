@@ -104,10 +104,12 @@ export function Switch({
   checked,
   label,
   onChange,
+  disabled = false,
 }: {
   checked: boolean;
   label: string;
   onChange: (next: boolean) => void;
+  disabled?: boolean;
 }) {
   return (
     <button
@@ -115,8 +117,9 @@ export function Switch({
       role="switch"
       aria-checked={checked}
       aria-label={label}
+      disabled={disabled}
       onClick={() => onChange(!checked)}
-      className={`relative h-6 w-11 shrink-0 rounded-full transition-colors after:content-[''] after:absolute after:-inset-y-2.5 after:-inset-x-1 ${
+      className={`relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:cursor-default disabled:opacity-60 after:content-[''] after:absolute after:-inset-y-2.5 after:-inset-x-1 ${
         checked ? 'bg-brand hover:bg-brand-hover' : 'bg-[#55555e] hover:bg-[#666670]'
       }`}
     >

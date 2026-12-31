@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Check, Gauge, LoaderCircle, Pause, Play, RefreshCw } from 'lucide-react';
 import {
   Badge,
@@ -20,13 +20,15 @@ interface NetworkPageProps {
   benchmarks: PingBenchmarkResult[];
   benchmarking: boolean;
   isElevated: boolean;
+  adminAction: ReactNode;
   tweaksStatus: NetworkTweaksStatus | null;
   onRunBenchmark: () => void;
   onFlushDns: () => void;
   /** Resolves to the failure message, or null when the DNS was changed. */
   onSwitchDns: (preset: DnsPreset) => Promise<string | null>;
-  onToggleQos: (enabled: boolean) => void;
-  onToggleLowLatency: (enabled: boolean) => void;
+  /** Both resolve to the failure message, or null when the change was made. */
+  onToggleQos: (enabled: boolean) => Promise<string | null>;
+  onToggleLowLatency: (enabled: boolean) => Promise<string | null>;
 }
 
 const DNS_CHOICES: Array<{ id: DnsPreset; label: string; desc: string }> = [
@@ -43,10 +45,40 @@ const LIVE_SLOTS = 30;
 const TIER_TEXT = { good: 'text-ok', warn: 'text-warn', bad: 'text-bad' };
 const TIER_BAR = { good: 'bg-ok', warn: 'bg-warn', bad: 'bg-bad' };
 
+/** A switch that spells out its state, since these changes need a moment and may be refused. */
+function TweakSwitch({
+  label,
+  checked,
+  busy,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  checked: boolean;
+  busy: boolean;
+  disabled: boolean;
+  onChange: (enabled: boolean) => void;
+}) {
+  return (
+    <div className="flex items-center gap-3" aria-busy={busy}>
+      <span
+        className={`flex items-center gap-1.5 text-[13px] font-semibold ${
+          busy ? 'text-brand-soft' : checked ? 'text-ok' : 'text-mute'
+        }`}
+      >
+        {busy && <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />}
+        {busy ? 'Đang áp dụng' : checked ? 'Đang bật' : 'Đang tắt'}
+      </span>
+      <Switch label={label} checked={checked} disabled={disabled} onChange={onChange} />
+    </div>
+  );
+}
+
 export function NetworkPage({
   benchmarks,
   benchmarking,
   isElevated,
+  adminAction,
   tweaksStatus,
   onRunBenchmark,
   onFlushDns,
@@ -59,6 +91,16 @@ export function NetworkPage({
   const [liveSamples, setLiveSamples] = useState<Array<number | null>>([]);
   const [applyingDns, setApplyingDns] = useState<DnsPreset | null>(null);
   const [dnsFailure, setDnsFailure] = useState<string | null>(null);
+
+  const [applyingTweak, setApplyingTweak] = useState<'qos' | 'tcp' | null>(null);
+  const [tweakFailure, setTweakFailure] = useState<string | null>(null);
+
+  const applyTweak = async (tweak: 'qos' | 'tcp', enabled: boolean) => {
+    setTweakFailure(null);
+    setApplyingTweak(tweak);
+    setTweakFailure(await (tweak === 'qos' ? onToggleQos(enabled) : onToggleLowLatency(enabled)));
+    setApplyingTweak(null);
+  };
 
   const applyDns = async (preset: DnsPreset) => {
     setDnsFailure(null);
@@ -102,6 +144,11 @@ export function NetworkPage({
     return i === -1 ? benchmarks.length : i;
   };
   const dnsRows = [...DNS_CHOICES].sort((a, b) => rank(a.id) - rank(b.id));
+
+  // The TCP tweak has two halves; it only counts as on when Windows has both.
+  const throttlingDisabled = tweaksStatus?.throttlingDisabled ?? false;
+  const tcpAdapterSet = (tweaksStatus?.tcpNodelayInterfaces ?? 0) > 0;
+  const tcpPartial = throttlingDisabled !== tcpAdapterSet;
 
   const readouts = [
     { label: 'Thấp nhất', value: formatMs(stats.minMs) },
@@ -213,7 +260,7 @@ export function NetworkPage({
         note="Đo tốc độ không cần quyền Admin. Áp dụng DNS mới thì cần."
         actions={
           <>
-            {!isElevated && <Badge tone="warn">Cần quyền Admin để áp dụng</Badge>}
+            {adminAction}
             <Button variant="primary" onClick={onRunBenchmark} disabled={benchmarking}>
               <Gauge className={`h-4 w-4 ${benchmarking ? 'animate-pulse' : ''}`} aria-hidden="true" />
               {benchmarking ? 'Đang đo...' : benchmarks.length ? 'Đo lại' : 'Đo tốc độ DNS'}
@@ -291,7 +338,12 @@ export function NetworkPage({
         </Table>
       </Section>
 
-      <Section title="Giảm trễ gói tin">
+      <Section title="Giảm trễ gói tin" actions={adminAction}>
+        {tweakFailure && (
+          <div className="mb-4">
+            <Notice tone="bad">Chưa thay đổi được. {tweakFailure}</Notice>
+          </div>
+        )}
         <SettingRow
           title="Ưu tiên gói tin game (QoS DSCP 46)"
           badge={!isElevated && <Badge tone="warn">Cần Admin</Badge>}
@@ -303,10 +355,12 @@ export function NetworkPage({
             </>
           }
         >
-          <Switch
+          <TweakSwitch
             label="Ưu tiên gói tin game"
             checked={tweaksStatus?.qosEnabled ?? false}
-            onChange={onToggleQos}
+            busy={applyingTweak === 'qos'}
+            disabled={applyingTweak !== null}
+            onChange={(enabled) => void applyTweak('qos', enabled)}
           />
         </SettingRow>
         <SettingRow
@@ -314,22 +368,29 @@ export function NetworkPage({
           badge={
             <>
               {!isElevated && <Badge tone="warn">Cần Admin</Badge>}
-              {tweaksStatus?.throttlingDisabled && (
-                <Badge tone="ok">{tweaksStatus.tcpNodelayInterfaces} card mạng</Badge>
-              )}
+              {tcpPartial && <Badge tone="warn">Mới bật một phần</Badge>}
             </>
           }
           note={
             <>
               Tắt giới hạn băng thông đa phương tiện (<Code>NetworkThrottlingIndex</Code>) và bật{' '}
               <Code>TCPNoDelay</Code>, <Code>TcpAckFrequency</Code> trên card mạng đang dùng.
+              {tcpPartial && (
+                <span className="mt-1 block text-warn">
+                  {throttlingDisabled
+                    ? 'Đã tắt giới hạn băng thông, nhưng card mạng chưa được đặt. Gạt công tắc để bật nốt.'
+                    : 'Card mạng đã được đặt, nhưng giới hạn băng thông vẫn còn. Gạt công tắc để bật nốt.'}
+                </span>
+              )}
             </>
           }
         >
-          <Switch
+          <TweakSwitch
             label="TCP độ trễ thấp"
-            checked={tweaksStatus?.throttlingDisabled ?? false}
-            onChange={onToggleLowLatency}
+            checked={throttlingDisabled && tcpAdapterSet}
+            busy={applyingTweak === 'tcp'}
+            disabled={applyingTweak !== null}
+            onChange={(enabled) => void applyTweak('tcp', enabled)}
           />
         </SettingRow>
       </Section>

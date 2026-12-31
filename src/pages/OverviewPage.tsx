@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { RefreshCw, RotateCcw, Sparkles } from 'lucide-react';
 import {
   Badge,
@@ -16,6 +16,7 @@ import { HISTORY_SLOTS, type MetricSample, type SystemMetrics } from '../types';
 interface OverviewPageProps {
   metrics: SystemMetrics | null;
   history: MetricSample[];
+  adminAction: ReactNode;
   loading: boolean;
   trimming: boolean;
   snapshotCount: number;
@@ -144,6 +145,7 @@ export function OverviewPage({
   onTrimRam,
   onCloseApp,
   onRestoreAll,
+  adminAction,
 }: OverviewPageProps) {
   const [confirmingApp, setConfirmingApp] = useState<string | null>(null);
   const auto = metrics?.automation;
@@ -187,6 +189,7 @@ export function OverviewPage({
   return (
     <div className="space-y-5">
       <PageHeader title="Tổng quan" note="Tình trạng máy lúc này, cập nhật mỗi 5 giây.">
+        {adminAction}
         <Button onClick={onRefresh} aria-label="Làm mới thông số hệ thống">
           <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
           Làm mới

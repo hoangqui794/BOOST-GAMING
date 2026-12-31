@@ -14,8 +14,11 @@ pub enum AppError {
     #[error("Game đang chạy. Hãy thoát game rồi áp dụng lại.")]
     GameRunning,
 
-    #[error("Cần quyền Admin. Thoát RiotBoost, chuột phải vào app rồi chọn Run as administrator.")]
+    #[error("Cần quyền Admin. Bấm \"Mở lại bằng quyền Admin\" rồi thử lại.")]
     ElevationRequired,
+
+    #[error("Bạn chưa cho phép quyền Admin nên app vẫn chạy như cũ.")]
+    ElevationDeclined,
 
     #[error("Database error")]
     Database(#[from] rusqlite::Error),
@@ -55,6 +58,7 @@ impl Serialize for AppError {
             AppError::PolicyBlocked(_) => "POLICY_BLOCKED",
             AppError::GameRunning => "GAME_RUNNING",
             AppError::ElevationRequired => "ELEVATION_REQUIRED",
+            AppError::ElevationDeclined => "ELEVATION_DECLINED",
             AppError::Database(_) => "DATABASE_ERROR",
             AppError::Io(_) => "IO_ERROR",
             AppError::Command(_) => "COMMAND_FAILED",

@@ -110,7 +110,7 @@ const DEMO_DNS: PingBenchmarkResult[] = [
 
 const DEMO_TWEAKS: NetworkTweaksStatus = {
   qosEnabled: false,
-  throttlingDisabled: false,
+  throttlingDisabled: true,
   tcpNodelayInterfaces: 0,
   activeDns: null,
   customDns: '192.168.1.10',
@@ -267,12 +267,21 @@ export async function getNetworkTweaksStatus(): Promise<NetworkTweaksStatus> {
 }
 
 export async function toggleGameQos(enabled: boolean): Promise<ActionResult> {
-  if (!isTauriRuntime()) return demoNoop(`Đã mô phỏng QoS DSCP 46 = ${enabled ? 'ON' : 'OFF'}`);
+  if (!isTauriRuntime()) {
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    if (enabled) throw new Error('Cần quyền Admin. Bấm "Mở lại bằng quyền Admin" rồi thử lại.');
+    return demoNoop('Đã mô phỏng QoS DSCP 46 = OFF');
+  }
   return invoke<ActionResult>('toggle_game_qos', { enabled });
 }
 
 export async function toggleNetworkLowLatency(enabled: boolean): Promise<ActionResult> {
-  if (!isTauriRuntime()) return demoNoop(`Đã mô phỏng TCP Low-Latency = ${enabled ? 'ON' : 'OFF'}`);
+  if (!isTauriRuntime()) {
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    DEMO_TWEAKS.throttlingDisabled = enabled;
+    DEMO_TWEAKS.tcpNodelayInterfaces = enabled ? 1 : 0;
+    return demoNoop(`Đã mô phỏng TCP Low-Latency = ${enabled ? 'ON' : 'OFF'}`);
+  }
   return invoke<ActionResult>('toggle_network_low_latency', { enabled });
 }
 
@@ -458,6 +467,15 @@ export async function applyGameGraphicsPreset(
 export async function getRollbackEntries(): Promise<RollbackEntry[]> {
   if (!isTauriRuntime()) return [];
   return invoke<RollbackEntry[]>('get_rollback_entries');
+}
+
+/** Shows the Windows UAC prompt. On approval this app exits and an elevated copy opens. */
+export async function relaunchAsAdmin(): Promise<void> {
+  if (!isTauriRuntime()) {
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    throw new Error('[Demo UI] Chỉ mở lại được bằng quyền Admin trong app desktop.');
+  }
+  await invoke('relaunch_as_admin');
 }
 
 export async function restoreAllSnapshots(): Promise<ActionResult> {

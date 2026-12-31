@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { RefreshCw, Search, Sparkles, Trash2 } from 'lucide-react';
 import {
   Badge,
@@ -40,6 +40,7 @@ interface OptimizerPageProps {
   scanningStartup: boolean;
   safeServices: SafeServiceInfo[];
   isElevated: boolean;
+  adminAction: ReactNode;
   onSwitchPowerPlan: (mode: PowerPlanMode) => void;
   onTrimRam: () => void;
   onUpdateAutomation: (settings: AutomationSettings) => void;
@@ -89,6 +90,7 @@ export function OptimizerPage({
   scanningStartup,
   safeServices,
   isElevated,
+  adminAction,
   onSwitchPowerPlan,
   onTrimRam,
   onUpdateAutomation,
@@ -184,7 +186,7 @@ export function OptimizerPage({
 
       {view === 'auto' && settings && (
         <>
-          <Section title="Khi vào game Riot">
+          <Section title="Khi vào game Riot" actions={adminAction}>
             <SettingRow
               title="Auto-Boost"
               note="Tăng Power Plan, tắt hiệu ứng trong suốt và dọn RAM khi mở game, tự hoàn tác khi thoát."
@@ -425,10 +427,10 @@ export function OptimizerPage({
       {view === 'services' && (
         <Section
           title="Windows Service"
-          note="Chỉ gồm 7 service không cần thiết khi chơi game, luôn có bản lưu để bật lại."
+          note="Chỉ gồm 7 service không cần thiết khi chơi game, luôn có bản lưu để bật lại. Dừng/bật cần quyền Admin."
           actions={
             <>
-              {!isElevated && <Badge tone="warn">Cần quyền Admin để dừng/bật</Badge>}
+              {adminAction}
               <Button onClick={onRefreshServices}>
                 <RefreshCw className="h-4 w-4" aria-hidden="true" />
                 Làm mới

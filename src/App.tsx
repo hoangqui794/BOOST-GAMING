@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, Download, X, XCircle } from 'lucide-react';
+import { CheckCircle2, Download, Shield, X, XCircle } from 'lucide-react';
 import { Sidebar } from './components/Sidebar';
 import { TitleBar } from './components/TitleBar';
+import { Button } from './components/ui';
 import {
   applyGameGraphicsPreset,
   applyHighPerfGpuForGame,
@@ -17,6 +18,7 @@ import {
   isTauriRuntime,
   listSafeServices,
   previewAllChanges,
+  relaunchAsAdmin,
   restoreAllSnapshots,
   scanJunkTargets,
   scanStartupApps,
@@ -95,6 +97,7 @@ export function App() {
   const [whitelist, setWhitelist] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [trimming, setTrimming] = useState(false);
+  const [relaunching, setRelaunching] = useState(false);
   const [benchmarking, setBenchmarking] = useState(false);
   const [junkReports, setJunkReports] = useState<JunkCategoryReport[]>([]);
   const [scanningJunk, setScanningJunk] = useState(false);
@@ -192,6 +195,16 @@ export function App() {
     },
     [refreshCore, showToast],
   );
+
+  const handleRelaunchAsAdmin = useCallback(async () => {
+    try {
+      setRelaunching(true);
+      await relaunchAsAdmin();
+    } catch (err) {
+      showToast('error', extractErrorMessage(err));
+      setRelaunching(false);
+    }
+  }, [showToast]);
 
   const handleTrimRam = useCallback(async () => {
     try {
@@ -345,6 +358,14 @@ export function App() {
     }
   }, [availableUpdate, updatingApp, showToast]);
 
+  // Shown beside anything Windows only allows for administrators.
+  const adminAction = metrics?.isElevated === false && (
+    <Button onClick={() => void handleRelaunchAsAdmin()} disabled={relaunching}>
+      <Shield className="h-4 w-4" aria-hidden="true" />
+      {relaunching ? 'Chờ bạn cho phép...' : 'Mở lại bằng quyền Admin'}
+    </Button>
+  );
+
   return (
     <div className="flex h-full">
       <Sidebar
@@ -403,6 +424,7 @@ export function App() {
               <OverviewPage
                 metrics={metrics}
                 history={history}
+                adminAction={adminAction}
                 loading={loading}
                 trimming={trimming}
                 snapshotCount={snapshots.length}
@@ -416,14 +438,15 @@ export function App() {
             {activeTab === 'network' && (
               <NetworkPage
                 benchmarks={benchmarks}
+                adminAction={adminAction}
                 benchmarking={benchmarking}
                 isElevated={metrics?.isElevated ?? false}
                 tweaksStatus={tweaksStatus}
                 onRunBenchmark={() => void handleBenchmark()}
                 onFlushDns={() => void runAction(flushDnsCache)}
                 onSwitchDns={(preset: DnsPreset) => runAction(() => switchDnsPreset(preset))}
-                onToggleQos={(enabled) => void runAction(() => toggleGameQos(enabled))}
-                onToggleLowLatency={(enabled) => void runAction(() => toggleNetworkLowLatency(enabled))}
+                onToggleQos={(enabled) => runAction(() => toggleGameQos(enabled))}
+                onToggleLowLatency={(enabled) => runAction(() => toggleNetworkLowLatency(enabled))}
               />
             )}
 
@@ -457,6 +480,7 @@ export function App() {
                 startupApps={startupApps}
                 scanningStartup={scanningStartup}
                 safeServices={safeServices}
+                adminAction={adminAction}
                 isElevated={metrics?.isElevated ?? false}
                 onSwitchPowerPlan={(mode: PowerPlanMode) => void runAction(() => switchPowerPlan(mode))}
                 onTrimRam={() => void handleTrimRam()}
