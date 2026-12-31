@@ -167,7 +167,7 @@ mod tests {
         assert!(is_protected_process("Memory Compression"));
         assert!(is_protected_process("Secure System"));
         assert!(is_protected_process("csrss.exe"));
-        assert!(is_protected_process("riotboost.exe"));
+        assert!(is_protected_process("zapboost.exe"));
         assert!(!is_protected_process("chrome-headless-shell.exe"));
     }
 

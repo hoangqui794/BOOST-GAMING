@@ -2,7 +2,7 @@ import { relaunch } from '@tauri-apps/plugin-process';
 import { check, type Update } from '@tauri-apps/plugin-updater';
 import { isTauriRuntime } from './ipc';
 
-export const APP_VERSION = '0.5.5';
+export const APP_VERSION = '0.6.0';
 
 export interface UpdateInfo {
   version: string;
@@ -22,7 +22,7 @@ export interface PendingUpdate {
 }
 
 /**
- * Checks GitHub Releases (`latest.json`) for a newer Ed25519-signed RiotBoost build.
+ * Checks GitHub Releases (`latest.json`) for a newer Ed25519-signed ZapBoost build.
  * WebView CSP remains `connect-src 'none'`; network I/O runs strictly in Rust.
  */
 export async function checkForAppUpdate(): Promise<PendingUpdate | null> {

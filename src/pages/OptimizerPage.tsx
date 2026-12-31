@@ -245,7 +245,7 @@ export function OptimizerPage({
             </SettingRow>
             <SettingRow
               title="Ẩn xuống khay hệ thống"
-              note="Ẩn cửa sổ RiotBoost khi vào trận để gần như không tốn CPU."
+              note="Ẩn cửa sổ ZapBoost khi vào trận để gần như không tốn CPU."
             >
               <Switch
                 label="Ẩn xuống khay hệ thống khi vào game"
@@ -410,7 +410,7 @@ export function OptimizerPage({
             </div>
           )}
           <p className="mt-4 max-w-[80ch] text-[13px] text-mute">
-            RiotBoost không xóa Windows Prefetch (xóa đi làm app và game mở chậm hơn), không chạm
+            ZapBoost không xóa Windows Prefetch (xóa đi làm app và game mở chậm hơn), không chạm
             cookie, mật khẩu hay phiên đăng nhập trình duyệt.
           </p>
         </Section>

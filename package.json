@@ -1,7 +1,7 @@
 {
-  "name": "riotboost",
+  "name": "zapboost",
   "private": true,
-  "version": "0.5.5",
+  "version": "0.6.0",
   "description": "Open-source, Vanguard-safe desktop game optimizer, graphics tuner, and local network booster for Valorant, League of Legends, and TFT.",
   "license": "MIT",
   "type": "module",

@@ -35,7 +35,7 @@ pub enum GameSource {
 pub struct InstalledGame {
     pub name: String,
     pub source: GameSource,
-    /// Set only for games RiotBoost can tune.
+    /// Set only for games ZapBoost can tune.
     pub riot_id: Option<GameId>,
     pub install_dir: PathBuf,
     /// Whether playing it triggers Auto-Boost.
@@ -54,7 +54,7 @@ pub struct WatchedGame {
 #[serde(rename_all = "camelCase")]
 pub struct GameScan {
     pub games: Vec<InstalledGame>,
-    /// True the first time RiotBoost ever looks, i.e. right after it was installed.
+    /// True the first time ZapBoost ever looks, i.e. right after it was installed.
     pub first_scan: bool,
     /// Names that were not there at the previous scan.
     pub new_games: Vec<String>,
@@ -294,7 +294,7 @@ fn boost_off_names(store: &RollbackStore) -> Vec<String> {
 }
 
 /// Rescans installed games and tells the monitor which ones to watch for. Cheap enough to
-/// repeat, so games installed while RiotBoost is running are picked up too.
+/// repeat, so games installed while ZapBoost is running are picked up too.
 pub fn refresh_watched_games(
     monitor: &ProcessMonitor,
     store: &RollbackStore,

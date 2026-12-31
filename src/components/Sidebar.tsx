@@ -50,7 +50,7 @@ export function Sidebar({
       >
         <Zap className="h-7 w-7 shrink-0 fill-current" aria-hidden="true" />
         <div className="hidden md:block">
-          <p className="font-display text-xl leading-none font-bold">RiotBoost</p>
+          <p className="font-display text-xl leading-none font-bold">ZapBoost</p>
           <p className="mt-1 text-xs text-white/85">Mã nguồn mở, v{APP_VERSION}</p>
         </div>
       </div>

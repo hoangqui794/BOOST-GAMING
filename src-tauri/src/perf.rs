@@ -65,7 +65,7 @@ pub struct PerfSession {
     pub heat_limited_share: f32,
     pub fps_cap: Option<u32>,
     pub fps_cap_low: bool,
-    /// Typed in by the player from the in-game counter; RiotBoost never reads the game itself.
+    /// Typed in by the player from the in-game counter; ZapBoost never reads the game itself.
     pub fps_seen: Option<u32>,
     pub bottleneck: Bottleneck,
 }
@@ -326,7 +326,7 @@ fn save_session(recording: Option<Recording>, store: &RollbackStore) {
 
 pub fn start_recorder(recorder: Arc<PerfRecorder>, store: Arc<RollbackStore>) {
     let _ = std::thread::Builder::new()
-        .name("riotboost-perf".into())
+        .name("zapboost-perf".into())
         .spawn(move || {
             let mut sys = System::new();
             loop {

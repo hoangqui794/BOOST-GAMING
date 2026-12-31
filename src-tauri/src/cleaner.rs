@@ -490,7 +490,7 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .expect("clock")
             .as_nanos();
-        let root = std::env::temp_dir().join(format!("riotboost_cleaner_test_{nonce}"));
+        let root = std::env::temp_dir().join(format!("zapboost_cleaner_test_{nonce}"));
         let nested = root.join("sub");
         fs::create_dir_all(&nested).expect("create test dirs");
         fs::write(root.join("a.tmp"), vec![0u8; 100]).expect("write a");
@@ -537,7 +537,7 @@ mod tests {
     fn keeps_temporary_files_from_the_last_day() {
         use std::os::windows::fs::FileTimesExt;
 
-        let root = std::env::temp_dir().join(format!("riotboost-age-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("zapboost-age-{}", std::process::id()));
         fs::create_dir_all(&root).expect("test dir");
         let root = fs::canonicalize(&root).expect("canonical");
         let old_time = SystemTime::now() - Duration::from_secs(48 * 60 * 60);

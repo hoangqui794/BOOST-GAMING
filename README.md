@@ -1,4 +1,4 @@
-# RiotBoost
+# ZapBoost
 
 Phần mềm desktop **Tauri 2 (Rust + React/TypeScript/Tailwind)** siêu nhẹ, mã nguồn mở, hỗ trợ **tối ưu hệ thống, tối ưu đồ họa, và boost mạng nội bộ Windows** cho **Valorant**, **Liên Minh Huyền Thoại (LoL)** và **Đấu Trường Chân Lý (TFT)** — an toàn với **Riot Vanguard** và thiết kế theo mô hình bảo mật nhiều lớp (**Defense-in-Depth**).
 
@@ -20,7 +20,7 @@ Phần mềm desktop **Tauri 2 (Rust + React/TypeScript/Tailwind)** siêu nhẹ,
 ## Cấu trúc dự án & Bảo mật
 
 ```text
-riotboost/
+zapboost/
 ├── src/                        # React + TypeScript + Tailwind v4 UI
 │   ├── components/Sidebar.tsx
 │   ├── lib/ipc.ts              # Typed Tauri invoke wrappers (+ safe browser preview)
@@ -87,7 +87,7 @@ npm run tauri:build   # Đóng gói bản release (.exe / NSIS installer)
    ```powershell
    git init
    git add .
-   git commit -m "chore: release RiotBoost v0.4.0"
+   git commit -m "chore: release ZapBoost v0.4.0"
    git branch -M main
    git remote add origin https://github.com/hoangqui794/BOOST-GAMING.git
    git push -u origin main

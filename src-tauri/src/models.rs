@@ -362,7 +362,7 @@ pub struct GraphicsOverview {
     pub tft_preset: Option<GraphicsPreset>,
     /// FPS limit saved by TFT; 0 means unlimited.
     pub tft_fps_cap: Option<u32>,
-    /// Set when that limit wastes a faster display: the value RiotBoost would raise it to.
+    /// Set when that limit wastes a faster display: the value ZapBoost would raise it to.
     pub tft_fps_cap_target: Option<u32>,
 }
 

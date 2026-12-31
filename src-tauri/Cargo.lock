@@ -2728,24 +2728,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "riotboost"
-version = "0.5.5"
-dependencies = [
- "rusqlite",
- "serde",
- "serde_json",
- "sysinfo",
- "tauri",
- "tauri-build",
- "tauri-plugin-process",
- "tauri-plugin-single-instance",
- "tauri-plugin-updater",
- "thiserror 2.0.28",
- "windows-sys 0.59.0",
- "winreg 0.55.0",
-]
-
-[[package]]
 name = "rusqlite"
 version = "0.34.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4942,6 +4924,24 @@ dependencies = [
  "quote",
  "syn 3.0.14",
  "synstructure",
+]
+
+[[package]]
+name = "zapboost"
+version = "0.6.0"
+dependencies = [
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sysinfo",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-process",
+ "tauri-plugin-single-instance",
+ "tauri-plugin-updater",
+ "thiserror 2.0.28",
+ "windows-sys 0.59.0",
+ "winreg 0.55.0",
 ]
 
 [[package]]

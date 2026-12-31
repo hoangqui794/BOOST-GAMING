@@ -1,4 +1,4 @@
-/// Compile-time immutable blacklist of processes that RiotBoost MUST NEVER
+/// Compile-time immutable blacklist of processes that ZapBoost MUST NEVER
 /// suspend, lower priority of, terminate, or modify in any way.
 /// Protects Riot Vanguard, Riot games, and core Windows OS stability.
 pub const PROTECTED_PROCESSES: &[&str] = &[
@@ -53,6 +53,7 @@ pub const PROTECTED_PROCESSES: &[&str] = &[
     "lockapp.exe",
     "taskmgr.exe",
     // Self
+    "zapboost.exe",
     "riotboost.exe",
 ];
 

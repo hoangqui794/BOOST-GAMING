@@ -535,7 +535,7 @@ pub fn patch_ini_section(
     result
 }
 
-/// Every graphics config file RiotBoost would patch for `game`.
+/// Every graphics config file ZapBoost would patch for `game`.
 fn config_paths(game: GameId) -> Vec<PathBuf> {
     match game {
         GameId::Valorant => find_valorant_configs(),

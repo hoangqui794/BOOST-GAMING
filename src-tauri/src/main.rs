@@ -2,5 +2,5 @@
 #![deny(unsafe_code)]
 
 fn main() {
-    riotboost_lib::run();
+    zapboost_lib::run();
 }

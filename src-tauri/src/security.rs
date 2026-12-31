@@ -149,7 +149,7 @@ pub fn safe_atomic_write(target: &Path, content: &str) -> AppResult<()> {
         .file_name()
         .and_then(|n| n.to_str())
         .ok_or_else(|| AppError::InvalidInput("Invalid target filename.".into()))?;
-    let tmp_path = parent.join(format!(".{file_name}.riotboost.tmp"));
+    let tmp_path = parent.join(format!(".{file_name}.zapboost.tmp"));
 
     let mut file = OpenOptions::new()
         .write(true)
@@ -168,7 +168,7 @@ pub fn safe_atomic_write(target: &Path, content: &str) -> AppResult<()> {
     Ok(())
 }
 
-/// Returns the app-owned local data folder: `%LOCALAPPDATA%\RiotBoost`.
+/// Returns the app-owned local data folder: `%LOCALAPPDATA%\ZapBoost`.
 pub fn app_data_dir() -> AppResult<PathBuf> {
     #[cfg(windows)]
     let base = std::env::var_os("LOCALAPPDATA")
@@ -180,7 +180,7 @@ pub fn app_data_dir() -> AppResult<PathBuf> {
         .map(|h| PathBuf::from(h).join(".local/share"))
         .unwrap_or_else(|| PathBuf::from("."));
 
-    let dir = base.join("RiotBoost");
+    let dir = base.join("ZapBoost");
     fs::create_dir_all(&dir)?;
     Ok(dir)
 }
@@ -217,7 +217,7 @@ mod tests {
 
     #[test]
     fn replaces_an_existing_file_without_leftovers() {
-        let dir = std::env::temp_dir().join(format!("riotboost-atomic-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("zapboost-atomic-{}", std::process::id()));
         fs::create_dir_all(&dir).expect("test dir");
         let target = dir.join("game.ini");
         safe_atomic_write(&target, "one").expect("create");

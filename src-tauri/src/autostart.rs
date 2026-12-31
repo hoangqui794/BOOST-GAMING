@@ -8,7 +8,7 @@ pub const MINIMIZED_ARG: &str = "--minimized";
 #[cfg(windows)]
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 #[cfg(windows)]
-const VALUE_NAME: &str = "RiotBoost";
+const VALUE_NAME: &str = "ZapBoost";
 
 pub fn started_minimized() -> bool {
     std::env::args().skip(1).any(|arg| arg == MINIMIZED_ARG)
@@ -61,9 +61,9 @@ mod tests {
     fn quotes_the_program_path() {
         assert_eq!(
             command_for(std::path::Path::new(
-                r"C:\Program Files\RiotBoost\riotboost.exe"
+                r"C:\Program Files\ZapBoost\zapboost.exe"
             )),
-            r#""C:\Program Files\RiotBoost\riotboost.exe" --minimized"#
+            r#""C:\Program Files\ZapBoost\zapboost.exe" --minimized"#
         );
     }
 }

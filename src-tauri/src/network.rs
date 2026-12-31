@@ -14,6 +14,7 @@ use crate::security::{
 use winreg::{enums::*, RegKey};
 
 const QOS_ROOT_PATH: &str = r"SOFTWARE\Policies\Microsoft\Windows\QoS";
+// These names predate the rename to ZapBoost; existing policies are found and removed by them.
 const QOS_POLICY_VALORANT: &str = "RiotBoost_Valorant";
 const QOS_POLICY_LEAGUE: &str = "RiotBoost_League";
 const QOS_POLICY_TFT: &str = "RiotBoost_TFT";
@@ -335,7 +336,7 @@ pub fn set_game_qos_policy(enabled: bool, store: &RollbackStore) -> AppResult<Ac
         })
     } else {
         remove_game_qos_policy_raw()?;
-        let _ = store.log_event("QOS_REMOVED", "Removed RiotBoost DSCP 46 policies");
+        let _ = store.log_event("QOS_REMOVED", "Removed ZapBoost DSCP 46 policies");
         Ok(ActionResult {
             ok: true,
             message: "Đã gỡ Policy-based QoS (DSCP 46) cho game Riot.".into(),
@@ -724,7 +725,7 @@ fn set_static_dns(adapter: &str, servers: &[String]) -> AppResult<()> {
     Ok(())
 }
 
-/// Puts back the DNS an adapter had before RiotBoost changed it. Snapshots from versions that
+/// Puts back the DNS an adapter had before ZapBoost changed it. Snapshots from versions that
 /// did not store the old servers fall back to DHCP.
 pub fn restore_adapter_dns(adapter: &str, previous: &str) -> AppResult<()> {
     let servers = valid_ipv4_list(previous);

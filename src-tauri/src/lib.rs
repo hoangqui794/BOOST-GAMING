@@ -8,6 +8,7 @@ pub mod elevation;
 pub mod error;
 pub mod games;
 pub mod graphics;
+mod legacy;
 pub mod models;
 pub mod network;
 pub mod optimizer;
@@ -438,13 +439,13 @@ fn set_always_admin(enabled: bool, state: State<'_, AppState>) -> AppResult<()> 
 }
 
 fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
-    let show_item = MenuItem::with_id(app, "show", "Mở RiotBoost", true, None::<&str>)?;
+    let show_item = MenuItem::with_id(app, "show", "Mở ZapBoost", true, None::<&str>)?;
     let quit_item = MenuItem::with_id(app, "quit", "Thoát hoàn toàn", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&show_item, &quit_item])?;
 
     let mut builder = TrayIconBuilder::new()
         .menu(&menu)
-        .tooltip("RiotBoost")
+        .tooltip("ZapBoost")
         .on_menu_event(|app, event| match event.id.as_ref() {
             "show" => {
                 if let Some(window) = app.get_webview_window("main") {
@@ -481,7 +482,8 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
 pub fn run() {
     elevation::wait_for_replaced_instance();
 
-    let data_dir = app_data_dir().expect("failed to initialize RiotBoost data directory");
+    let data_dir = app_data_dir().expect("failed to initialize ZapBoost data directory");
+    legacy::import_data(&data_dir);
     let db_path = data_dir.join("state.db");
     let rollback =
         Arc::new(RollbackStore::open(&db_path).expect("failed to initialize rollback database"));
@@ -581,7 +583,7 @@ pub fn run() {
             set_session_fps,
         ])
         .build(tauri::generate_context!())
-        .expect("error while starting RiotBoost")
+        .expect("error while starting ZapBoost")
         .run(|app, event| {
             // Never leave the PC in its boosted state once nobody is there to undo it.
             if let RunEvent::Exit = event {

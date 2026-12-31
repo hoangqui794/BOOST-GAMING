@@ -248,7 +248,7 @@ impl ProcessMonitor {
 
     /// Returns PIDs eligible for safe working-set trimming.
     /// Strictly excludes protected Riot/Vanguard/Windows processes, installed games and
-    /// RiotBoost itself.
+    /// ZapBoost itself.
     pub fn list_trimmable_pids(&self, min_memory_mb: u64) -> AppResult<Vec<u32>> {
         let watched = self.watched_games()?;
         let mut sys = self.sys.lock().map_err(|_| AppError::StateLock)?;

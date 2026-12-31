@@ -210,7 +210,7 @@ pub fn start_background_watcher(
     perf: Arc<PerfRecorder>,
 ) {
     let _ = std::thread::Builder::new()
-        .name("riotboost-watcher".into())
+        .name("zapboost-watcher".into())
         .spawn(move || {
             games::refresh_watched_games(&monitor, &store);
             let mut ticks = 0u32;
