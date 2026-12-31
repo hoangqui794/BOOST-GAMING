@@ -1,0 +1,317 @@
+use serde::{Deserialize, Serialize};
+
+/// Allow-listed supported Riot titles. No arbitrary executable strings cross IPC for presets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GameId {
+    Valorant,
+    LeagueOfLegends,
+    TeamfightTactics,
+}
+
+impl GameId {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Valorant => "valorant",
+            Self::LeagueOfLegends => "league_of_legends",
+            Self::TeamfightTactics => "teamfight_tactics",
+        }
+    }
+
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::Valorant => "Valorant",
+            Self::LeagueOfLegends => "Liên Minh Huyền Thoại",
+            Self::TeamfightTactics => "Đấu Trường Chân Lý (TFT)",
+        }
+    }
+
+    pub const fn process_name(self) -> &'static str {
+        match self {
+            Self::Valorant => "VALORANT-Win64-Shipping.exe",
+            // TFT shares the League of Legends game engine executable.
+            Self::LeagueOfLegends | Self::TeamfightTactics => "League of Legends.exe",
+        }
+    }
+}
+
+/// Allow-listed DNS presets. Frontend never sends raw IPs to shell commands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DnsPreset {
+    Dhcp,
+    Cloudflare,
+    Google,
+    Quad9,
+    OpenDns,
+}
+
+impl DnsPreset {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Dhcp => "Mặc định nhà mạng (DHCP)",
+            Self::Cloudflare => "Cloudflare (1.1.1.1)",
+            Self::Google => "Google DNS (8.8.8.8)",
+            Self::Quad9 => "Quad9 (9.9.9.9)",
+            Self::OpenDns => "OpenDNS (208.67.222.222)",
+        }
+    }
+
+    pub const fn servers(self) -> Option<(&'static str, &'static str)> {
+        match self {
+            Self::Dhcp => None,
+            Self::Cloudflare => Some(("1.1.1.1", "1.0.0.1")),
+            Self::Google => Some(("8.8.8.8", "8.8.4.4")),
+            Self::Quad9 => Some(("9.9.9.9", "149.112.112.112")),
+            Self::OpenDns => Some(("208.67.222.222", "208.67.220.220")),
+        }
+    }
+}
+
+/// Allow-listed Windows Power Plan modes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PowerPlanMode {
+    Balanced,
+    HighPerformance,
+    PowerSaver,
+}
+
+impl PowerPlanMode {
+    pub const fn guid(self) -> &'static str {
+        match self {
+            Self::Balanced => "381b4222-f694-41f0-9685-ff5bb260df2e",
+            Self::HighPerformance => "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c",
+            Self::PowerSaver => "a1841308-3541-4fab-bc81-f71556f20b4a",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Balanced => "Balanced",
+            Self::HighPerformance => "High Performance",
+            Self::PowerSaver => "Power Saver",
+        }
+    }
+}
+
+/// Safe graphics config presets (only menu-exposed standard options).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GraphicsPreset {
+    CompetitiveFps,
+    Balanced,
+    Quality,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemMetrics {
+    pub cpu_usage_percent: f32,
+    pub total_memory_mb: u64,
+    pub used_memory_mb: u64,
+    pub memory_usage_percent: f32,
+    pub active_power_plan: Option<String>,
+    pub game_mode_enabled: Option<bool>,
+    pub hags_enabled: Option<bool>,
+    pub transparency_enabled: Option<bool>,
+    pub is_elevated: bool,
+    pub active_games: Vec<DetectedGame>,
+    pub background_hogs: Vec<ProcessSummary>,
+    pub automation: AutomationStatus,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DetectedGame {
+    pub id: GameId,
+    pub name: String,
+    pub process_name: String,
+    pub pid: u32,
+    pub memory_mb: u64,
+    pub cpu_percent: f32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessSummary {
+    pub pid: u32,
+    pub name: String,
+    pub process_count: usize,
+    pub memory_mb: u64,
+    pub cpu_percent: f32,
+    pub protected: bool,
+    pub gpu_accel_hint: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RamCleanResult {
+    pub freed_mb: i64,
+    pub before_used_mb: u64,
+    pub after_used_mb: u64,
+    pub trimmed_processes: usize,
+    pub timestamp_unix: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutomationSettings {
+    pub auto_boost_enabled: bool,
+    pub auto_ram_clean_enabled: bool,
+    pub ram_threshold_percent: u8,
+    pub ram_cooldown_secs: u64,
+    pub auto_hide_on_game: bool,
+}
+
+impl Default for AutomationSettings {
+    fn default() -> Self {
+        Self {
+            auto_boost_enabled: true,
+            auto_ram_clean_enabled: true,
+            ram_threshold_percent: 75,
+            ram_cooldown_secs: 60,
+            auto_hide_on_game: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutomationStatus {
+    pub settings: AutomationSettings,
+    pub auto_boost_active: bool,
+    pub active_boost_game: Option<String>,
+    pub last_ram_clean_unix: Option<i64>,
+    pub last_ram_freed_mb: i64,
+    pub total_auto_ram_cleans: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkTweaksStatus {
+    pub qos_enabled: bool,
+    pub throttling_disabled: bool,
+    pub tcp_nodelay_interfaces: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LivePingPoint {
+    pub timestamp_unix: i64,
+    pub rtt_ms: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PingBenchmarkResult {
+    pub id: DnsPreset,
+    pub label: String,
+    pub target_ip: String,
+    pub avg_ms: Option<f64>,
+    pub jitter_ms: Option<f64>,
+    pub packet_loss_percent: f64,
+    pub samples_ms: Vec<Option<f64>>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GpuInfo {
+    pub name: String,
+    pub driver_version: String,
+    pub vendor: String,
+    pub refresh_rate_hz: Option<u32>,
+    pub max_refresh_rate_hz: Option<u32>,
+    pub resolution: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphicsOverview {
+    pub gpus: Vec<GpuInfo>,
+    pub game_mode_enabled: Option<bool>,
+    pub hags_enabled: Option<bool>,
+    pub transparency_enabled: Option<bool>,
+    pub valorant_config_found: bool,
+    pub league_config_found: bool,
+    pub valorant_exe_found: bool,
+    pub league_exe_found: bool,
+    pub valorant_gpu_high_perf: bool,
+    pub league_gpu_high_perf: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RollbackEntry {
+    pub id: i64,
+    pub category: String,
+    pub tweak_key: String,
+    pub previous_value: String,
+    pub applied_value: String,
+    pub created_at_unix: i64,
+    pub active: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewChange {
+    pub category: String,
+    pub target: String,
+    pub action: String,
+    pub requires_admin: bool,
+    pub vanguard_safe: bool,
+    pub reversible: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActionResult {
+    pub ok: bool,
+    pub message: String,
+    pub bytes_freed: Option<u64>,
+    pub files_removed: Option<u64>,
+    pub backup_id: Option<i64>,
+}
+
+/// Allow-listed cleanup targets. No raw filesystem paths cross IPC.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CleanupTarget {
+    UserTemp,
+    WindowsTemp,
+    RecycleBin,
+    CrashDumps,
+    RiotLogs,
+    ShaderCache,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JunkCategoryReport {
+    pub id: CleanupTarget,
+    pub label: String,
+    pub description: String,
+    pub bytes: u64,
+    pub file_count: u64,
+    pub recommended_default: bool,
+    pub requires_game_closed: bool,
+    pub warning: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanupSummary {
+    pub total_bytes_freed: u64,
+    pub total_files_removed: u64,
+    pub categories_cleaned: Vec<CleanupTarget>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartupAppEntry {
+    pub name: String,
+    pub command: String,
+    pub scope: String,
+    pub heavy_hint: bool,
+}

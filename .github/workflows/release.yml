@@ -1,0 +1,54 @@
+name: Publish Signed Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    name: Build, Sign & Publish (Windows)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Verify frontend
+        run: |
+          npm run typecheck
+          npm test
+
+      - name: Verify Rust unit tests
+        working-directory: src-tauri
+        run: cargo test --locked
+
+      - name: Build signed Tauri release & generate latest.json
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: v__VERSION__
+          releaseName: "RiotBoost v__VERSION__"
+          releaseBody: "Xem chi tiết thay đổi và tải bộ cài NSIS bên dưới. Các bản đang cài sẽ tự nhận thông báo cập nhật qua `latest.json`."
+          releaseDraft: false
+          prerelease: false

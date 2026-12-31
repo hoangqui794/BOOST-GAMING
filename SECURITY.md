@@ -1,0 +1,43 @@
+# Security Policy & Architecture
+
+RiotBoost is an open-source desktop utility that interacts with Windows settings and Riot Games config files. Because security and Riot Vanguard safety are top priorities, the repository enforces strict **defense-in-depth** boundaries.
+
+## Core Security Guarantees
+
+1. **Scoped `unsafe` Rust (`#![deny(unsafe_code)]`)**
+   - `unsafe` is denied crate-wide (`src-tauri/src/lib.rs`, `src-tauri/src/main.rs`), except two isolated, audited Win32 FFI helpers: `SetProcessWorkingSetSize` in `src-tauri/src/ram.rs` (only receives non-protected PIDs filtered by `whitelist.rs`) and `SHQueryRecycleBinW` / `SHEmptyRecycleBinW` in `src-tauri/src/cleaner.rs` (only called after explicit user confirmation).
+2. **Strict Tauri 2 Least-Privilege Capabilities**
+   - `withGlobalTauri: false` prevents exposing Tauri internals to `window`.
+   - `src-tauri/capabilities/default.json` grants **zero** `shell`, `fs`, `http`, or wildcard permissions to the WebView frontend.
+   - Strict CSP (`connect-src 'none'`, `object-src 'none'`, `frame-ancestors 'none'`, `freezePrototype: true`) blocks XSS payloads and unauthorized network exfiltration.
+3. **Zero Arbitrary Command / Shell Execution**
+   - The frontend **cannot** send shell commands, PowerShell scripts, raw registry paths, or arbitrary file paths to Rust.
+   - All commands use **strongly typed Rust enums** (`DnsPreset`, `PowerPlanMode`, `GraphicsPreset`, `GameId`, `TweakKey`).
+   - System executables are invoked via **fixed absolute paths** inside `C:\Windows\System32\` with parameterized `.arg(...)` arrays (never `cmd /C` or string interpolation).
+4. **Immutable Riot Vanguard & Windows Process Blacklist**
+   - `src-tauri/src/whitelist.rs` defines a compile-time `const` blacklist of protected processes (`vgc.exe`, `vgtray.exe`, `vgk.sys`, `RiotClientServices.exe`, `VALORANT-Win64-Shipping.exe`, `League of Legends.exe`, critical Windows services).
+   - No DLL injection, no DirectX/Vulkan hooks, no memory reading/writing, no unsigned kernel drivers.
+5. **Path Traversal & Symlink Protection**
+   - Config editing (`game.cfg` for LoL/TFT, `GameUserSettings.ini` for Valorant) only accepts allow-listed graphics keys, validates numeric/boolean bounds, verifies the target game is **not running**, creates an atomic backup in `%LOCALAPPDATA%\RiotBoost\`, and writes via temp file + atomic replace.
+   - Temp cleaner checks strict canonical parent containment and skips symlinks/reparse points.
+6. **Parameterized SQLite Queries Only**
+   - Every database query in `rollback.rs` uses bound parameters (`params![]`), eliminating SQL injection.
+7. **Supply-Chain Hardening**
+   - Commit `package-lock.json` and `Cargo.lock` for deterministic builds.
+   - GitHub Actions runs `npm audit`, `cargo clippy`, `cargo test`, `cargo audit`, and builds reproducible releases with SHA-256 checksums.
+   - Release builds enable `overflow-checks = true`, `lto = true`, `panic = "abort"`, and `strip = true`.
+   - Zero telemetry, zero `dangerouslySetInnerHTML`, zero `eval()`.
+8. **Ed25519 Signed Auto-Updates (`tauri-plugin-updater`)**
+   - Auto-update checks query only `https://github.com/hoangqui794/BOOST-GAMING/releases/latest/download/latest.json` from the Rust layer while WebView CSP remains `connect-src 'none'`.
+   - Every downloaded update bundle must match the embedded Ed25519 public key before installation; the private key is stored strictly outside the repository and in GitHub Actions Secrets (`TAURI_SIGNING_PRIVATE_KEY`).
+
+## Reporting a Vulnerability
+
+Please **do not** open a public issue for security vulnerabilities. Report privately via GitHub Security Advisories (Private Vulnerability Reporting) with:
+- Affected version / commit SHA
+- Clear reproduction steps or proof of concept
+- Potential impact (privilege escalation, command injection, Vanguard safety, arbitrary file write)
+
+## Limitations (Honest Threat Model)
+
+No local software can guarantee 100% immunity if the host OS is already compromised by malware or an attacker with Administrator privileges. Always download binaries only from official GitHub Releases (verify SHA-256 checksums) or build from source.

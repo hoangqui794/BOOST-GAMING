@@ -1,0 +1,388 @@
+import { invoke } from '@tauri-apps/api/core';
+import type {
+  ActionResult,
+  AutomationSettings,
+  AutomationStatus,
+  CleanupSummary,
+  CleanupTarget,
+  DnsPreset,
+  GameId,
+  GraphicsOverview,
+  GraphicsPreset,
+  JunkCategoryReport,
+  LivePingPoint,
+  NetworkTweaksStatus,
+  PingBenchmarkResult,
+  PowerPlanMode,
+  PreviewChange,
+  RamCleanResult,
+  RollbackEntry,
+  StartupAppEntry,
+  SystemMetrics,
+} from '../types';
+
+declare global {
+  interface Window {
+    __TAURI_INTERNALS__?: unknown;
+  }
+}
+
+export function isTauriRuntime(): boolean {
+  return typeof window !== 'undefined' && window.__TAURI_INTERNALS__ !== undefined;
+}
+
+const DEMO_AUTOMATION: AutomationStatus = {
+  settings: {
+    autoBoostEnabled: true,
+    autoRamCleanEnabled: true,
+    ramThresholdPercent: 75,
+    ramCooldownSecs: 60,
+    autoHideOnGame: false,
+  },
+  autoBoostActive: false,
+  activeBoostGame: null,
+  lastRamCleanUnix: null,
+  lastRamFreedMb: 0,
+  totalAutoRamCleans: 0,
+};
+
+const DEMO_METRICS: SystemMetrics = {
+  cpuUsagePercent: 24.5,
+  totalMemoryMb: 16384,
+  usedMemoryMb: 10211,
+  memoryUsagePercent: 62.3,
+  activePowerPlan: '381b4222-f694-41f0-9685-ff5bb260df2e',
+  gameModeEnabled: true,
+  hagsEnabled: true,
+  transparencyEnabled: true,
+  isElevated: false,
+  activeGames: [],
+  backgroundHogs: [
+    { pid: 4120, name: 'chrome-headless-shell.exe', processCount: 25, memoryMb: 1238, cpuPercent: 5.2, protected: false, gpuAccelHint: true },
+    { pid: 5112, name: 'claude.exe', processCount: 15, memoryMb: 1074, cpuPercent: 2.8, protected: false, gpuAccelHint: true },
+    { pid: 6320, name: 'chrome.exe', processCount: 22, memoryMb: 766, cpuPercent: 3.1, protected: false, gpuAccelHint: true },
+    { pid: 8832, name: 'Zalo.exe', processCount: 9, memoryMb: 345, cpuPercent: 0.9, protected: false, gpuAccelHint: true },
+  ],
+  automation: DEMO_AUTOMATION,
+};
+
+const DEMO_DNS: PingBenchmarkResult[] = [
+  { id: 'cloudflare', label: 'Cloudflare (1.1.1.1)', targetIp: '1.1.1.1', avgMs: 14.2, jitterMs: 1.4, packetLossPercent: 0, samplesMs: [13.5, 14.8, 13.9, 14.6] },
+  { id: 'google', label: 'Google DNS (8.8.8.8)', targetIp: '8.8.8.8', avgMs: 21.6, jitterMs: 2.3, packetLossPercent: 0, samplesMs: [20.1, 22.8, 21.2, 22.3] },
+  { id: 'quad9', label: 'Quad9 (9.9.9.9)', targetIp: '9.9.9.9', avgMs: 32.1, jitterMs: 3.1, packetLossPercent: 0, samplesMs: [30.2, 34.0, 31.8, 32.4] },
+  { id: 'open_dns', label: 'OpenDNS (208.67.222.222)', targetIp: '208.67.222.222', avgMs: 41.8, jitterMs: 4.6, packetLossPercent: 0, samplesMs: [39.5, 44.1, 41.2, 42.4] },
+];
+
+const DEMO_GRAPHICS: GraphicsOverview = {
+  gpus: [
+    {
+      name: 'NVIDIA GeForce RTX 4060 (Demo)',
+      driverVersion: '32.0.15.6603',
+      vendor: 'NVIDIA',
+      refreshRateHz: 60,
+      maxRefreshRateHz: 144,
+      resolution: '1920x1080',
+    },
+  ],
+  gameModeEnabled: true,
+  hagsEnabled: true,
+  transparencyEnabled: true,
+  valorantConfigFound: true,
+  leagueConfigFound: true,
+  valorantExeFound: true,
+  leagueExeFound: true,
+  valorantGpuHighPerf: false,
+  leagueGpuHighPerf: true,
+};
+
+const DEMO_PREVIEW: PreviewChange[] = [
+  {
+    category: 'Power',
+    target: 'powercfg.exe /setactive 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c',
+    action: 'Chuyển Power Plan sang High Performance (tự hoàn tác khi khôi phục)',
+    requiresAdmin: false,
+    vanguardSafe: true,
+    reversible: true,
+  },
+  {
+    category: 'DNS',
+    target: 'ipconfig.exe /flushdns',
+    action: 'Làm mới DNS cache để tránh lỗi phân giải cũ',
+    requiresAdmin: false,
+    vanguardSafe: true,
+    reversible: true,
+  },
+  {
+    category: 'QoS',
+    target: 'HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\QoS',
+    action: 'Ưu tiên gói tin DSCP 46 cho VALORANT-Win64-Shipping.exe & League of Legends.exe',
+    requiresAdmin: true,
+    vanguardSafe: true,
+    reversible: true,
+  },
+  {
+    category: 'TCP Low-Latency',
+    target: 'NetworkThrottlingIndex = 0xFFFFFFFF & TCPNoDelay / TcpAckFrequency = 1',
+    action: 'Tắt giới hạn băng thông đa phương tiện Windows và giảm trễ gửi gói TCP nhỏ',
+    requiresAdmin: true,
+    vanguardSafe: true,
+    reversible: true,
+  },
+];
+
+const DEMO_WHITELIST = [
+  'vgc.exe',
+  'vgtray.exe',
+  'vgk.sys',
+  'riotclientservices.exe',
+  'valorant-win64-shipping.exe',
+  'league of legends.exe',
+  'leagueclientux.exe',
+  'memory compression',
+  'secure system',
+  'csrss.exe',
+  'lsass.exe',
+  'services.exe',
+  'explorer.exe',
+  'svchost.exe',
+];
+
+function demoNoop(actionLabel: string): ActionResult {
+  return {
+    ok: true,
+    message: `[Demo UI] ${actionLabel} — chạy trong app desktop Tauri 2 để áp dụng thật trên Windows.`,
+    bytesFreed: null,
+    filesRemoved: null,
+    backupId: null,
+  };
+}
+
+export async function getSystemMetrics(): Promise<SystemMetrics> {
+  if (!isTauriRuntime()) return DEMO_METRICS;
+  return invoke<SystemMetrics>('get_system_metrics');
+}
+
+export async function trimRamNow(): Promise<RamCleanResult> {
+  if (!isTauriRuntime()) {
+    return {
+      freedMb: 1840,
+      beforeUsedMb: 10211,
+      afterUsedMb: 8371,
+      trimmedProcesses: 42,
+      timestampUnix: Math.floor(Date.now() / 1000),
+    };
+  }
+  return invoke<RamCleanResult>('trim_ram_now');
+}
+
+export async function closeBackgroundApp(processName: string): Promise<ActionResult> {
+  if (!isTauriRuntime()) return demoNoop(`Đã mô phỏng đóng ${processName}`);
+  return invoke<ActionResult>('close_background_app', { processName });
+}
+
+export async function getAutomationStatus(): Promise<AutomationStatus> {
+  if (!isTauriRuntime()) return DEMO_AUTOMATION;
+  return invoke<AutomationStatus>('get_automation_status');
+}
+
+export async function updateAutomationSettings(
+  settings: AutomationSettings,
+): Promise<AutomationStatus> {
+  if (!isTauriRuntime()) return { ...DEMO_AUTOMATION, settings };
+  return invoke<AutomationStatus>('update_automation_settings', { settings });
+}
+
+export async function benchmarkDnsServers(): Promise<PingBenchmarkResult[]> {
+  if (!isTauriRuntime()) return DEMO_DNS;
+  return invoke<PingBenchmarkResult[]>('benchmark_dns_servers');
+}
+
+export async function probeSinglePing(preset: DnsPreset): Promise<LivePingPoint> {
+  if (!isTauriRuntime()) {
+    const base = preset === 'google' ? 21 : preset === 'quad9' ? 31 : preset === 'open_dns' ? 40 : 14;
+    return {
+      timestampUnix: Math.floor(Date.now() / 1000),
+      rttMs: Math.round((base + Math.random() * 6) * 10) / 10,
+    };
+  }
+  return invoke<LivePingPoint>('probe_single_ping', { preset });
+}
+
+export async function getNetworkTweaksStatus(): Promise<NetworkTweaksStatus> {
+  if (!isTauriRuntime()) {
+    return { qosEnabled: false, throttlingDisabled: false, tcpNodelayInterfaces: 0 };
+  }
+  return invoke<NetworkTweaksStatus>('get_network_tweaks_status');
+}
+
+export async function toggleGameQos(enabled: boolean): Promise<ActionResult> {
+  if (!isTauriRuntime()) return demoNoop(`Đã mô phỏng QoS DSCP 46 = ${enabled ? 'ON' : 'OFF'}`);
+  return invoke<ActionResult>('toggle_game_qos', { enabled });
+}
+
+export async function toggleNetworkLowLatency(enabled: boolean): Promise<ActionResult> {
+  if (!isTauriRuntime()) return demoNoop(`Đã mô phỏng TCP Low-Latency = ${enabled ? 'ON' : 'OFF'}`);
+  return invoke<ActionResult>('toggle_network_low_latency', { enabled });
+}
+
+export async function flushDnsCache(): Promise<ActionResult> {
+  if (!isTauriRuntime()) return demoNoop('Đã mô phỏng Flush DNS');
+  return invoke<ActionResult>('flush_dns_cache');
+}
+
+export async function switchDnsPreset(preset: DnsPreset): Promise<ActionResult> {
+  if (!isTauriRuntime()) return demoNoop(`Đã mô phỏng đổi DNS sang ${preset}`);
+  return invoke<ActionResult>('switch_dns_preset', { preset });
+}
+
+export async function switchPowerPlan(mode: PowerPlanMode): Promise<ActionResult> {
+  if (!isTauriRuntime()) return demoNoop(`Đã mô phỏng chuyển Power Plan sang ${mode}`);
+  return invoke<ActionResult>('switch_power_plan', { mode });
+}
+
+export async function toggleGameMode(enabled: boolean): Promise<ActionResult> {
+  if (!isTauriRuntime()) return demoNoop(`Đã mô phỏng Game Mode = ${enabled ? 'ON' : 'OFF'}`);
+  return invoke<ActionResult>('toggle_game_mode', { enabled });
+}
+
+export async function toggleTransparency(enabled: boolean): Promise<ActionResult> {
+  if (!isTauriRuntime()) return demoNoop(`Đã mô phỏng Transparency = ${enabled ? 'ON' : 'OFF'}`);
+  return invoke<ActionResult>('toggle_transparency', { enabled });
+}
+
+export async function cleanTempFiles(): Promise<ActionResult> {
+  if (!isTauriRuntime()) return demoNoop('Đã mô phỏng dọn %TEMP% an toàn');
+  return invoke<ActionResult>('clean_temp_files');
+}
+
+const DEMO_JUNK_REPORTS: JunkCategoryReport[] = [
+  {
+    id: 'user_temp',
+    label: 'File tạm người dùng (%TEMP%)',
+    description: 'Bộ nhớ đệm tạm do ứng dụng tạo ra; bỏ qua file đang mở và symlink.',
+    bytes: 428 * 1024 * 1024,
+    fileCount: 312,
+    recommendedDefault: true,
+    requiresGameClosed: false,
+    warning: null,
+  },
+  {
+    id: 'windows_temp',
+    label: 'File tạm Windows (C:\\Windows\\Temp)',
+    description: 'File tạm cấp hệ thống (một số file cần quyền Admin mới xóa được).',
+    bytes: 96 * 1024 * 1024,
+    fileCount: 41,
+    recommendedDefault: true,
+    requiresGameClosed: false,
+    warning: null,
+  },
+  {
+    id: 'recycle_bin',
+    label: 'Thùng rác Windows (Recycle Bin)',
+    description: 'Xóa toàn bộ các file đã bỏ vào Thùng rác trên các ổ đĩa.',
+    bytes: 1.42 * 1024 * 1024 * 1024,
+    fileCount: 19,
+    recommendedDefault: true,
+    requiresGameClosed: false,
+    warning: 'Sẽ xóa vĩnh viễn toàn bộ file đang nằm trong Thùng rác.',
+  },
+  {
+    id: 'crash_dumps',
+    label: 'Crash Dumps & Báo lỗi Windows',
+    description: 'Báo cáo lỗi ứng dụng cũ (CrashDumps / WER ReportArchive & ReportQueue).',
+    bytes: 145 * 1024 * 1024,
+    fileCount: 12,
+    recommendedDefault: true,
+    requiresGameClosed: false,
+    warning: null,
+  },
+  {
+    id: 'riot_logs',
+    label: 'Nhật ký cũ Riot / Valorant / LoL',
+    description: 'Log cũ từ Riot Client, Valorant và Liên Minh Huyền Thoại.',
+    bytes: 82 * 1024 * 1024,
+    fileCount: 54,
+    recommendedDefault: true,
+    requiresGameClosed: true,
+    warning: null,
+  },
+  {
+    id: 'shader_cache',
+    label: 'Shader Cache (DirectX / NVIDIA / AMD)',
+    description: 'Cache shader GPU cũ khi nghi ngờ bị lỗi đồ họa hoặc khựng khung hình.',
+    bytes: 610 * 1024 * 1024,
+    fileCount: 28,
+    recommendedDefault: false,
+    requiresGameClosed: true,
+    warning: 'Trận đầu sau khi dọn có thể khựng nhẹ vài giây để game tạo lại shader.',
+  },
+];
+
+const DEMO_STARTUP_APPS: StartupAppEntry[] = [
+  { name: 'Discord', command: 'C:\\Users\\Demo\\AppData\\Local\\Discord\\Update.exe --processStart Discord.exe', scope: 'User', heavyHint: true },
+  { name: 'Steam', command: '"C:\\Program Files (x86)\\Steam\\steam.exe" -silent', scope: 'User', heavyHint: true },
+  { name: 'Zalo', command: 'C:\\Users\\Demo\\AppData\\Local\\Programs\\Zalo\\Zalo.exe', scope: 'User', heavyHint: true },
+  { name: 'RealtekAudio', command: 'C:\\Windows\\System32\\RtkAudUService64.exe -background', scope: 'System', heavyHint: false },
+];
+
+export async function scanJunkTargets(): Promise<JunkCategoryReport[]> {
+  if (!isTauriRuntime()) return DEMO_JUNK_REPORTS;
+  return invoke<JunkCategoryReport[]>('scan_junk_targets');
+}
+
+export async function cleanSelectedTargets(
+  targets: CleanupTarget[],
+): Promise<CleanupSummary> {
+  if (!isTauriRuntime()) {
+    return {
+      totalBytesFreed: 512 * 1024 * 1024,
+      totalFilesRemoved: 384,
+      categoriesCleaned: targets,
+      message: `[Demo UI] Đã mô phỏng dọn ${targets.length} mục đã chọn.`,
+    };
+  }
+  return invoke<CleanupSummary>('clean_selected_targets', { targets });
+}
+
+export async function scanStartupApps(): Promise<StartupAppEntry[]> {
+  if (!isTauriRuntime()) return DEMO_STARTUP_APPS;
+  return invoke<StartupAppEntry[]>('scan_startup_apps');
+}
+
+export async function getGraphicsOverview(): Promise<GraphicsOverview> {
+  if (!isTauriRuntime()) return DEMO_GRAPHICS;
+  return invoke<GraphicsOverview>('get_graphics_overview');
+}
+
+export async function applyHighPerfGpuForGame(game: GameId): Promise<ActionResult> {
+  if (!isTauriRuntime()) return demoNoop(`Đã mô phỏng gán GPU rời cho ${game}`);
+  return invoke<ActionResult>('apply_high_perf_gpu_for_game', { game });
+}
+
+export async function applyGameGraphicsPreset(
+  game: GameId,
+  preset: GraphicsPreset,
+): Promise<ActionResult> {
+  if (!isTauriRuntime()) return demoNoop(`Đã mô phỏng áp dụng preset ${preset} cho ${game}`);
+  return invoke<ActionResult>('apply_game_graphics_preset', { game, preset });
+}
+
+export async function getRollbackEntries(): Promise<RollbackEntry[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<RollbackEntry[]>('get_rollback_entries');
+}
+
+export async function restoreAllSnapshots(): Promise<ActionResult> {
+  if (!isTauriRuntime()) return demoNoop('Đã mô phỏng hoàn tác toàn bộ thay đổi');
+  return invoke<ActionResult>('restore_all_snapshots');
+}
+
+export async function previewAllChanges(): Promise<PreviewChange[]> {
+  if (!isTauriRuntime()) return DEMO_PREVIEW;
+  return invoke<PreviewChange[]>('preview_all_changes');
+}
+
+export async function getProtectedProcessList(): Promise<string[]> {
+  if (!isTauriRuntime()) return DEMO_WHITELIST;
+  return invoke<string[]>('get_protected_process_list');
+}
