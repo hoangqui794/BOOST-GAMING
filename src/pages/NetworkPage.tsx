@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Gauge, Pause, Play, RefreshCw } from 'lucide-react';
+import { Check, Gauge, LoaderCircle, Pause, Play, RefreshCw } from 'lucide-react';
 import {
   Badge,
   Button,
   Code,
   LineChart,
+  Notice,
   PageHeader,
   Section,
   SettingRow,
@@ -22,7 +23,8 @@ interface NetworkPageProps {
   tweaksStatus: NetworkTweaksStatus | null;
   onRunBenchmark: () => void;
   onFlushDns: () => void;
-  onSwitchDns: (preset: DnsPreset) => void;
+  /** Resolves to the failure message, or null when the DNS was changed. */
+  onSwitchDns: (preset: DnsPreset) => Promise<string | null>;
   onToggleQos: (enabled: boolean) => void;
   onToggleLowLatency: (enabled: boolean) => void;
 }
@@ -55,6 +57,15 @@ export function NetworkPage({
   const [liveTarget, setLiveTarget] = useState<DnsPreset>('cloudflare');
   const [liveRunning, setLiveRunning] = useState(false);
   const [liveSamples, setLiveSamples] = useState<Array<number | null>>([]);
+  const [applyingDns, setApplyingDns] = useState<DnsPreset | null>(null);
+  const [dnsFailure, setDnsFailure] = useState<string | null>(null);
+
+  const applyDns = async (preset: DnsPreset) => {
+    setDnsFailure(null);
+    setApplyingDns(preset);
+    setDnsFailure(await onSwitchDns(preset));
+    setApplyingDns(null);
+  };
 
   useEffect(() => {
     if (!liveRunning) return;
@@ -210,10 +221,22 @@ export function NetworkPage({
           </>
         }
       >
+        {dnsFailure && (
+          <div className="mb-3">
+            <Notice tone="bad">Chưa đổi được DNS. {dnsFailure}</Notice>
+          </div>
+        )}
+        {tweaksStatus?.customDns && (
+          <p className="mb-3">
+            Đang dùng DNS bạn tự đặt: <span className="num">{tweaksStatus.customDns}</span>
+          </p>
+        )}
         <Table head={['Máy chủ', 'Độ trễ', 'Jitter', 'Mất gói', '']}>
           {dnsRows.map((dns) => {
             const result = benchmarks.find((b) => b.id === dns.id);
             const tier = getPingTier(result?.avgMs ?? null);
+            const busy = applyingDns === dns.id;
+            const active = !busy && tweaksStatus?.activeDns === dns.id;
             return (
               <tr key={dns.id}>
                 <td>
@@ -249,10 +272,17 @@ export function NetworkPage({
                 <td className="text-right">
                   <Button
                     size="sm"
-                    onClick={() => onSwitchDns(dns.id)}
-                    aria-label={`Áp dụng DNS ${dns.label}`}
+                    variant={active ? 'primary' : 'secondary'}
+                    className="min-w-[128px]"
+                    aria-pressed={active}
+                    aria-busy={busy}
+                    disabled={applyingDns !== null}
+                    onClick={() => void applyDns(dns.id)}
+                    aria-label={`${busy ? 'Đang áp dụng' : active ? 'Đang dùng' : 'Áp dụng'} DNS ${dns.label}`}
                   >
-                    Áp dụng
+                    {busy && <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />}
+                    {active && <Check className="h-4 w-4" aria-hidden="true" />}
+                    {busy ? 'Đang áp dụng' : active ? 'Đang dùng' : 'Áp dụng'}
                   </Button>
                 </td>
               </tr>

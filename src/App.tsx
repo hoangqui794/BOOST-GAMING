@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, Download, X, XCircle } from 'lucide-react';
 import { Sidebar } from './components/Sidebar';
+import { TitleBar } from './components/TitleBar';
 import {
   applyGameGraphicsPreset,
   applyHighPerfGpuForGame,
@@ -175,14 +176,18 @@ export function App() {
     return () => window.clearInterval(timer);
   }, [recordMetrics]);
 
+  /** Resolves to the failure message, or null when the action worked. */
   const runAction = useCallback(
-    async (fn: () => Promise<ActionResult>) => {
+    async (fn: () => Promise<ActionResult>): Promise<string | null> => {
       try {
         const res = await fn();
         showToast(res.ok ? 'success' : 'error', res.message);
         await refreshCore();
+        return res.ok ? null : res.message;
       } catch (err) {
-        showToast('error', extractErrorMessage(err));
+        const message = extractErrorMessage(err);
+        showToast('error', message);
+        return message;
       }
     },
     [refreshCore, showToast],
@@ -354,123 +359,126 @@ export function App() {
         onInstallUpdate={() => void handleInstallUpdate()}
       />
 
-      <main key={activeTab} className="min-w-0 flex-1 overflow-y-auto p-5 md:p-7">
-        <div className="mx-auto max-w-[1200px]">
-          {availableUpdate && (
-            <div role="status" aria-live="polite" className="mb-5 rounded-lg bg-brand p-4 text-white">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="min-w-0 flex-1">
-                  <p className="font-semibold">
-                    Có bản cập nhật mới: v{APP_VERSION} → v{availableUpdate.info.version}
-                  </p>
-                  {availableUpdate.info.body && (
-                    <p className="mt-1 line-clamp-2 text-[13px]">{availableUpdate.info.body}</p>
-                  )}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <TitleBar />
+        <main key={activeTab} className="min-h-0 flex-1 overflow-y-auto px-5 pt-1 pb-5 md:px-7 md:pb-7">
+          <div className="mx-auto max-w-[1200px]">
+            {availableUpdate && (
+              <div role="status" aria-live="polite" className="mb-5 rounded-lg bg-brand p-4 text-white">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <p className="font-semibold">
+                      Có bản cập nhật mới: v{APP_VERSION} → v{availableUpdate.info.version}
+                    </p>
+                    {availableUpdate.info.body && (
+                      <p className="mt-1 line-clamp-2 text-[13px]">{availableUpdate.info.body}</p>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleInstallUpdate()}
+                    disabled={updatingApp}
+                    className="inline-flex h-10 items-center gap-2 rounded-md bg-white px-4 font-semibold text-brand-deep transition-colors hover:bg-white/90 focus-visible:outline-white disabled:opacity-70"
+                  >
+                    <Download className="h-4 w-4" aria-hidden="true" />
+                    {updatingApp
+                      ? updateProgress?.percent !== null && updateProgress?.percent !== undefined
+                        ? `Đang tải ${updateProgress.percent}%...`
+                        : 'Đang tải & cài...'
+                      : 'Cập nhật & khởi động lại'}
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void handleInstallUpdate()}
-                  disabled={updatingApp}
-                  className="inline-flex h-10 items-center gap-2 rounded-md bg-white px-4 font-semibold text-brand-deep transition-colors hover:bg-white/90 focus-visible:outline-white disabled:opacity-70"
-                >
-                  <Download className="h-4 w-4" aria-hidden="true" />
-                  {updatingApp
-                    ? updateProgress?.percent !== null && updateProgress?.percent !== undefined
-                      ? `Đang tải ${updateProgress.percent}%...`
-                      : 'Đang tải & cài...'
-                    : 'Cập nhật & khởi động lại'}
-                </button>
+                {updatingApp && (
+                  <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-brand-deep">
+                    <div
+                      className="h-full bg-white transition-[width] duration-200"
+                      style={{ width: `${updateProgress?.percent ?? 15}%` }}
+                    />
+                  </div>
+                )}
               </div>
-              {updatingApp && (
-                <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-brand-deep">
-                  <div
-                    className="h-full bg-white transition-[width] duration-200"
-                    style={{ width: `${updateProgress?.percent ?? 15}%` }}
-                  />
-                </div>
-              )}
-            </div>
-          )}
+            )}
 
-          {activeTab === 'overview' && (
-            <OverviewPage
-              metrics={metrics}
-              history={history}
-              loading={loading}
-              trimming={trimming}
-              snapshotCount={snapshots.length}
-              onRefresh={() => void refreshCore()}
-              onTrimRam={() => void handleTrimRam()}
-              onCloseApp={(name) => void runAction(() => closeBackgroundApp(name))}
-              onRestoreAll={() => void runAction(restoreAllSnapshots)}
-            />
-          )}
+            {activeTab === 'overview' && (
+              <OverviewPage
+                metrics={metrics}
+                history={history}
+                loading={loading}
+                trimming={trimming}
+                snapshotCount={snapshots.length}
+                onRefresh={() => void refreshCore()}
+                onTrimRam={() => void handleTrimRam()}
+                onCloseApp={(name) => void runAction(() => closeBackgroundApp(name))}
+                onRestoreAll={() => void runAction(restoreAllSnapshots)}
+              />
+            )}
 
-          {activeTab === 'network' && (
-            <NetworkPage
-              benchmarks={benchmarks}
-              benchmarking={benchmarking}
-              isElevated={metrics?.isElevated ?? false}
-              tweaksStatus={tweaksStatus}
-              onRunBenchmark={() => void handleBenchmark()}
-              onFlushDns={() => void runAction(flushDnsCache)}
-              onSwitchDns={(preset: DnsPreset) => void runAction(() => switchDnsPreset(preset))}
-              onToggleQos={(enabled) => void runAction(() => toggleGameQos(enabled))}
-              onToggleLowLatency={(enabled) => void runAction(() => toggleNetworkLowLatency(enabled))}
-            />
-          )}
+            {activeTab === 'network' && (
+              <NetworkPage
+                benchmarks={benchmarks}
+                benchmarking={benchmarking}
+                isElevated={metrics?.isElevated ?? false}
+                tweaksStatus={tweaksStatus}
+                onRunBenchmark={() => void handleBenchmark()}
+                onFlushDns={() => void runAction(flushDnsCache)}
+                onSwitchDns={(preset: DnsPreset) => runAction(() => switchDnsPreset(preset))}
+                onToggleQos={(enabled) => void runAction(() => toggleGameQos(enabled))}
+                onToggleLowLatency={(enabled) => void runAction(() => toggleNetworkLowLatency(enabled))}
+              />
+            )}
 
-          {activeTab === 'graphics' && (
-            <GraphicsPage
-              overview={graphics}
-              loading={loading}
-              onToggleGameMode={(enabled) => void runAction(() => toggleGameMode(enabled))}
-              onToggleTransparency={(enabled) => void runAction(() => toggleTransparency(enabled))}
-              onApplyPreset={(game: GameId, preset: GraphicsPreset) =>
-                void runAction(() => applyGameGraphicsPreset(game, preset))
-              }
-              onApplyHighPerfGpu={(game: GameId) =>
-                void runAction(() => applyHighPerfGpuForGame(game))
-              }
-            />
-          )}
+            {activeTab === 'graphics' && (
+              <GraphicsPage
+                overview={graphics}
+                loading={loading}
+                onToggleGameMode={(enabled) => void runAction(() => toggleGameMode(enabled))}
+                onToggleTransparency={(enabled) => void runAction(() => toggleTransparency(enabled))}
+                onApplyPreset={(game: GameId, preset: GraphicsPreset) =>
+                  runAction(() => applyGameGraphicsPreset(game, preset))
+                }
+                onApplyHighPerfGpu={(game: GameId) =>
+                  void runAction(() => applyHighPerfGpuForGame(game))
+                }
+              />
+            )}
 
-          {activeTab === 'optimizer' && (
-            <OptimizerPage
-              view={optimizerView}
-              onViewChange={setOptimizerView}
-              loading={loading}
-              activePowerPlan={metrics?.activePowerPlan ?? null}
-              automation={metrics?.automation ?? null}
-              trimming={trimming}
-              previews={previews}
-              junkReports={junkReports}
-              scanningJunk={scanningJunk}
-              cleaningJunk={cleaningJunk}
-              startupApps={startupApps}
-              scanningStartup={scanningStartup}
-              safeServices={safeServices}
-              isElevated={metrics?.isElevated ?? false}
-              onSwitchPowerPlan={(mode: PowerPlanMode) => void runAction(() => switchPowerPlan(mode))}
-              onTrimRam={() => void handleTrimRam()}
-              onUpdateAutomation={(s) => void handleUpdateAutomation(s)}
-              onScanJunk={() => void handleScanJunk()}
-              onCleanJunk={(targets) => void handleCleanJunk(targets)}
-              onScanStartup={() => void handleScanStartup()}
-              onRefreshServices={() => void handleRefreshServices()}
-              onToggleService={handleToggleService}
-            />
-          )}
+            {activeTab === 'optimizer' && (
+              <OptimizerPage
+                view={optimizerView}
+                onViewChange={setOptimizerView}
+                loading={loading}
+                activePowerPlan={metrics?.activePowerPlan ?? null}
+                automation={metrics?.automation ?? null}
+                trimming={trimming}
+                previews={previews}
+                junkReports={junkReports}
+                scanningJunk={scanningJunk}
+                cleaningJunk={cleaningJunk}
+                startupApps={startupApps}
+                scanningStartup={scanningStartup}
+                safeServices={safeServices}
+                isElevated={metrics?.isElevated ?? false}
+                onSwitchPowerPlan={(mode: PowerPlanMode) => void runAction(() => switchPowerPlan(mode))}
+                onTrimRam={() => void handleTrimRam()}
+                onUpdateAutomation={(s) => void handleUpdateAutomation(s)}
+                onScanJunk={() => void handleScanJunk()}
+                onCleanJunk={(targets) => void handleCleanJunk(targets)}
+                onScanStartup={() => void handleScanStartup()}
+                onRefreshServices={() => void handleRefreshServices()}
+                onToggleService={handleToggleService}
+              />
+            )}
 
-          {activeTab === 'security' && (
-            <SecurityPage
-              snapshots={snapshots}
-              whitelist={whitelist}
-              onRestoreAll={() => void runAction(restoreAllSnapshots)}
-            />
-          )}
-        </div>
-      </main>
+            {activeTab === 'security' && (
+              <SecurityPage
+                snapshots={snapshots}
+                whitelist={whitelist}
+                onRestoreAll={() => void runAction(restoreAllSnapshots)}
+              />
+            )}
+          </div>
+        </main>
+      </div>
 
       <div
         role={toast?.kind === 'error' ? 'alert' : 'status'}

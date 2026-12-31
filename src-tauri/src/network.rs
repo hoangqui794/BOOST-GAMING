@@ -157,6 +157,69 @@ fn interface_has_active_ipv4(key: &RegKey) -> bool {
     false
 }
 
+/// Maps manually configured IPv4 DNS servers to a preset. No servers means DHCP decides.
+fn classify_dns(servers: &[String]) -> Option<DnsPreset> {
+    let Some((first, rest)) = servers.split_first() else {
+        return Some(DnsPreset::Dhcp);
+    };
+    PROBE_PRESETS.iter().copied().find(|preset| {
+        preset.servers().is_some_and(|(primary, secondary)| {
+            first == primary && rest.iter().all(|server| server == secondary)
+        })
+    })
+}
+
+/// Splits a Windows `NameServer` registry value, which separates entries by comma or space.
+fn split_dns_servers(raw: &str) -> Vec<String> {
+    raw.split([',', ' '])
+        .map(str::trim)
+        .filter(|server| !server.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Local IPv4 of the adapter on the default route. Connecting a UDP socket sends no packets.
+#[cfg(windows)]
+fn default_route_ipv4() -> Option<String> {
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("1.1.1.1:53").ok()?;
+    Some(socket.local_addr().ok()?.ip().to_string())
+}
+
+/// Reads manually set DNS servers of the adapter in use; empty when DHCP supplies them,
+/// `None` when offline or the adapter cannot be identified.
+#[cfg(windows)]
+fn read_static_dns() -> Option<Vec<String>> {
+    let local_ip = default_route_ipv4()?;
+    let root = RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey_with_flags(TCPIP_INTERFACES_PATH, KEY_READ)
+        .ok()?;
+    let adapter = root
+        .enum_keys()
+        .flatten()
+        .filter(|name| is_braced_uuid(name))
+        .filter_map(|name| root.open_subkey_with_flags(name, KEY_READ).ok())
+        .find(|key| {
+            key.get_value::<String, _>("DhcpIPAddress")
+                .is_ok_and(|ip| ip.trim() == local_ip)
+                || key
+                    .get_value::<Vec<String>, _>("IPAddress")
+                    .is_ok_and(|ips| ips.iter().any(|ip| ip.trim() == local_ip))
+        })?;
+
+    // Windows 11 Settings may store servers per network profile instead of per adapter.
+    let mut servers = Vec::new();
+    for value in ["NameServer", "ProfileNameServer"] {
+        let raw: String = adapter.get_value(value).unwrap_or_default();
+        for server in split_dns_servers(&raw) {
+            if !servers.contains(&server) {
+                servers.push(server);
+            }
+        }
+    }
+    Some(servers)
+}
+
 #[cfg(windows)]
 pub fn read_network_tweaks_status() -> NetworkTweaksStatus {
     let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
@@ -194,10 +257,20 @@ pub fn read_network_tweaks_status() -> NetworkTweaksStatus {
         }
     }
 
+    let (active_dns, custom_dns) = match read_static_dns() {
+        None => (None, None),
+        Some(servers) => match classify_dns(&servers) {
+            Some(preset) => (Some(preset), None),
+            None => (None, Some(servers.join(", "))),
+        },
+    };
+
     NetworkTweaksStatus {
         qos_enabled,
         throttling_disabled,
         tcp_nodelay_interfaces,
+        active_dns,
+        custom_dns,
     }
 }
 
@@ -664,4 +737,24 @@ pub fn network_preview_changes() -> Vec<PreviewChange> {
             reversible: true,
         },
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classifies_only_known_dns_server_sets() {
+        let classify = |raw: &str| classify_dns(&split_dns_servers(raw));
+        assert_eq!(classify(""), Some(DnsPreset::Dhcp));
+        assert_eq!(classify("1.1.1.1,1.0.0.1"), Some(DnsPreset::Cloudflare));
+        assert_eq!(classify("8.8.8.8 8.8.4.4"), Some(DnsPreset::Google));
+        assert_eq!(classify("9.9.9.9"), Some(DnsPreset::Quad9));
+        assert_eq!(
+            classify("208.67.222.222,208.67.220.220"),
+            Some(DnsPreset::OpenDns)
+        );
+        assert_eq!(classify("192.168.1.10"), None);
+        assert_eq!(classify("1.1.1.1,8.8.8.8"), None);
+    }
 }

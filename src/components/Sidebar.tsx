@@ -43,7 +43,10 @@ export function Sidebar({
 
   return (
     <aside className="flex w-16 shrink-0 flex-col overflow-y-auto bg-brand p-3 text-white md:w-56">
-      <div className="mt-2 mb-7 flex items-center justify-center gap-2.5 md:justify-start md:px-2">
+      <div
+        data-tauri-drag-region="deep"
+        className="-mx-3 -mt-3 mb-5 flex items-center justify-center gap-2.5 pt-5 pb-2 select-none md:justify-start md:px-5"
+      >
         <Zap className="h-7 w-7 shrink-0 fill-current" aria-hidden="true" />
         <div className="hidden md:block">
           <p className="font-display text-xl leading-none font-bold">RiotBoost</p>

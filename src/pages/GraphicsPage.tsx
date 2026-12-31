@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { Check, LoaderCircle } from 'lucide-react';
 import {
   Badge,
   Button,
@@ -16,7 +18,8 @@ interface GraphicsPageProps {
   loading: boolean;
   onToggleGameMode: (enabled: boolean) => void;
   onToggleTransparency: (enabled: boolean) => void;
-  onApplyPreset: (game: GameId, preset: GraphicsPreset) => void;
+  /** Resolves to the failure message, or null when the preset was written. */
+  onApplyPreset: (game: GameId, preset: GraphicsPreset) => Promise<string | null>;
   onApplyHighPerfGpu: (game: GameId) => void;
 }
 
@@ -38,6 +41,17 @@ export function GraphicsPage({
   onApplyPreset,
   onApplyHighPerfGpu,
 }: GraphicsPageProps) {
+  const [applying, setApplying] = useState<{ game: GameId; preset: GraphicsPreset } | null>(null);
+  const [failure, setFailure] = useState<{ game: GameId; message: string } | null>(null);
+
+  const applyPreset = async (game: GameId, preset: GraphicsPreset) => {
+    setFailure(null);
+    setApplying({ game, preset });
+    const message = await onApplyPreset(game, preset);
+    setApplying(null);
+    if (message) setFailure({ game, message });
+  };
+
   const games: Array<{
     id: GameId;
     title: string;
@@ -45,6 +59,7 @@ export function GraphicsPage({
     configFound: boolean;
     exeFound: boolean;
     highPerf: boolean;
+    activePreset: GraphicsPreset | null;
   }> = [
     {
       id: 'valorant',
@@ -53,6 +68,7 @@ export function GraphicsPage({
       configFound: overview?.valorantConfigFound ?? false,
       exeFound: overview?.valorantExeFound ?? false,
       highPerf: overview?.valorantGpuHighPerf ?? false,
+      activePreset: overview?.valorantPreset ?? null,
     },
     {
       id: 'teamfight_tactics',
@@ -61,6 +77,7 @@ export function GraphicsPage({
       configFound: overview?.tftConfigFound ?? false,
       exeFound: overview?.tftExeFound ?? false,
       highPerf: overview?.tftGpuHighPerf ?? false,
+      activePreset: overview?.tftPreset ?? null,
     },
     {
       id: 'league_of_legends',
@@ -69,6 +86,7 @@ export function GraphicsPage({
       configFound: overview?.leagueConfigFound ?? false,
       exeFound: overview?.leagueExeFound ?? false,
       highPerf: overview?.leagueGpuHighPerf ?? false,
+      activePreset: overview?.leaguePreset ?? null,
     },
   ];
 
@@ -139,29 +157,45 @@ export function GraphicsPage({
               </div>
 
               <div className="mt-3 mb-4 space-y-1.5">
-                {PRESET_LABELS.map((preset) => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    onClick={() => onApplyPreset(game.id, preset.id)}
-                    className="group flex w-full items-center justify-between gap-3 rounded-md bg-raised px-3 py-2.5 text-left transition-colors hover:bg-brand"
-                  >
-                    <span className="min-w-0">
-                      <span className="block font-semibold group-hover:text-white">
-                        {preset.label}
+                {PRESET_LABELS.map((preset) => {
+                  const busy = applying?.game === game.id && applying.preset === preset.id;
+                  const active = !busy && game.activePreset === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      aria-pressed={active}
+                      aria-busy={busy}
+                      disabled={applying !== null}
+                      onClick={() => void applyPreset(game.id, preset.id)}
+                      className={`flex w-full items-center justify-between gap-3 rounded-md px-3 py-2.5 text-left transition-colors disabled:cursor-default ${
+                        active ? 'bg-brand text-white' : 'bg-raised enabled:hover:bg-line'
+                      }`}
+                    >
+                      <span className="min-w-0">
+                        <span className="block font-semibold">{preset.label}</span>
+                        <span className={`block text-[13px] ${active ? 'text-white' : 'text-mute'}`}>
+                          {preset.desc}
+                        </span>
                       </span>
-                      <span className="block text-[13px] text-mute group-hover:text-white">
-                        {preset.desc}
+                      <span
+                        className={`flex shrink-0 items-center gap-1.5 text-[13px] font-semibold ${
+                          active ? 'text-white' : 'text-brand-soft'
+                        }`}
+                      >
+                        {busy && <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />}
+                        {active && <Check className="h-4 w-4" aria-hidden="true" />}
+                        {busy ? 'Đang áp dụng' : active ? 'Đang dùng' : 'Áp dụng'}
                       </span>
-                    </span>
-                    <span className="shrink-0 text-[13px] font-semibold text-brand-soft group-hover:text-white">
-                      Áp dụng
-                    </span>
-                  </button>
-                ))}
+                    </button>
+                  );
+                })}
+                {failure?.game === game.id && (
+                  <Notice tone="bad">Chưa áp dụng được. {failure.message}</Notice>
+                )}
               </div>
 
-              <div className="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
+              <div className="mt-auto flex flex-col items-start gap-3 border-t border-line pt-4">
                 <div>
                   <p className="font-semibold">GPU rời hiệu năng cao</p>
                   <p

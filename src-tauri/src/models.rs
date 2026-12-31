@@ -304,6 +304,10 @@ pub struct NetworkTweaksStatus {
     pub qos_enabled: bool,
     pub throttling_disabled: bool,
     pub tcp_nodelay_interfaces: usize,
+    /// Preset in effect on the adapter that carries Internet traffic.
+    pub active_dns: Option<DnsPreset>,
+    /// Manually configured servers that match no preset.
+    pub custom_dns: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -352,6 +356,9 @@ pub struct GraphicsOverview {
     pub valorant_gpu_high_perf: bool,
     pub league_gpu_high_perf: bool,
     pub tft_gpu_high_perf: bool,
+    pub valorant_preset: Option<GraphicsPreset>,
+    pub league_preset: Option<GraphicsPreset>,
+    pub tft_preset: Option<GraphicsPreset>,
 }
 
 #[derive(Debug, Clone, Serialize)]

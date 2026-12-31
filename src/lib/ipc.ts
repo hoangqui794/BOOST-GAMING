@@ -108,6 +108,14 @@ const DEMO_DNS: PingBenchmarkResult[] = [
   { id: 'open_dns', label: 'OpenDNS (208.67.222.222)', targetIp: '208.67.222.222', avgMs: 41.8, jitterMs: 4.6, packetLossPercent: 0, samplesMs: [39.5, 44.1, 41.2, 42.4] },
 ];
 
+const DEMO_TWEAKS: NetworkTweaksStatus = {
+  qosEnabled: false,
+  throttlingDisabled: false,
+  tcpNodelayInterfaces: 0,
+  activeDns: null,
+  customDns: '192.168.1.10',
+};
+
 const DEMO_GRAPHICS: GraphicsOverview = {
   gpus: [
     {
@@ -131,6 +139,9 @@ const DEMO_GRAPHICS: GraphicsOverview = {
   valorantGpuHighPerf: false,
   leagueGpuHighPerf: false,
   tftGpuHighPerf: true,
+  valorantPreset: null,
+  leaguePreset: null,
+  tftPreset: 'balanced',
 };
 
 const DEMO_PREVIEW: PreviewChange[] = [
@@ -250,7 +261,7 @@ export async function probeSinglePing(preset: DnsPreset): Promise<LivePingPoint>
 
 export async function getNetworkTweaksStatus(): Promise<NetworkTweaksStatus> {
   if (!isTauriRuntime()) {
-    return { qosEnabled: false, throttlingDisabled: false, tcpNodelayInterfaces: 0 };
+    return { ...DEMO_TWEAKS };
   }
   return invoke<NetworkTweaksStatus>('get_network_tweaks_status');
 }
@@ -271,7 +282,13 @@ export async function flushDnsCache(): Promise<ActionResult> {
 }
 
 export async function switchDnsPreset(preset: DnsPreset): Promise<ActionResult> {
-  if (!isTauriRuntime()) return demoNoop(`Đã mô phỏng đổi DNS sang ${preset}`);
+  if (!isTauriRuntime()) {
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    if (preset === 'open_dns') throw new Error('Cần chạy bằng quyền Administrator.');
+    DEMO_TWEAKS.activeDns = preset;
+    DEMO_TWEAKS.customDns = null;
+    return demoNoop(`Đã mô phỏng đổi DNS sang ${preset}`);
+  }
   return invoke<ActionResult>('switch_dns_preset', { preset });
 }
 
@@ -415,7 +432,7 @@ export async function setSafeServiceRunning(
 }
 
 export async function getGraphicsOverview(): Promise<GraphicsOverview> {
-  if (!isTauriRuntime()) return DEMO_GRAPHICS;
+  if (!isTauriRuntime()) return { ...DEMO_GRAPHICS };
   return invoke<GraphicsOverview>('get_graphics_overview');
 }
 
@@ -428,7 +445,13 @@ export async function applyGameGraphicsPreset(
   game: GameId,
   preset: GraphicsPreset,
 ): Promise<ActionResult> {
-  if (!isTauriRuntime()) return demoNoop(`Đã mô phỏng áp dụng preset ${preset} cho ${game}`);
+  if (!isTauriRuntime()) {
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    if (game === 'league_of_legends') throw new Error('Không tìm thấy file cấu hình của game.');
+    if (game === 'valorant') DEMO_GRAPHICS.valorantPreset = preset;
+    else DEMO_GRAPHICS.tftPreset = preset;
+    return demoNoop(`Đã mô phỏng áp dụng preset ${preset} cho ${game}`);
+  }
   return invoke<ActionResult>('apply_game_graphics_preset', { game, preset });
 }
 

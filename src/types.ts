@@ -83,6 +83,10 @@ export interface NetworkTweaksStatus {
   qosEnabled: boolean;
   throttlingDisabled: boolean;
   tcpNodelayInterfaces: number;
+  /** Read from the adapter in use; null when offline or when customDns is set. */
+  activeDns: DnsPreset | null;
+  /** Manually set servers that match no preset. */
+  customDns: string | null;
 }
 
 export interface LivePingPoint {
@@ -139,6 +143,10 @@ export interface GraphicsOverview {
   valorantGpuHighPerf: boolean;
   leagueGpuHighPerf: boolean;
   tftGpuHighPerf: boolean;
+  /** Read back from the game's config file; null when it matches no preset. */
+  valorantPreset: GraphicsPreset | null;
+  leaguePreset: GraphicsPreset | null;
+  tftPreset: GraphicsPreset | null;
 }
 
 export interface RollbackEntry {

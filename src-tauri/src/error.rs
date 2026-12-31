@@ -5,16 +5,16 @@ use thiserror::Error;
 /// Internal OS paths and raw stack traces are intentionally normalized.
 #[derive(Debug, Error)]
 pub enum AppError {
-    #[error("Invalid input: {0}")]
+    #[error("{0}")]
     InvalidInput(String),
 
     #[error("Blocked by security policy: {0}")]
     PolicyBlocked(String),
 
-    #[error("Target game is currently running; close the game before applying this tweak.")]
+    #[error("Game đang chạy. Hãy thoát game rồi áp dụng lại.")]
     GameRunning,
 
-    #[error("Administrator privileges are required for this action.")]
+    #[error("Cần quyền Admin. Thoát RiotBoost, chuột phải vào app rồi chọn Run as administrator.")]
     ElevationRequired,
 
     #[error("Database error")]

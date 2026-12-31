@@ -313,6 +313,9 @@ pub fn get_graphics_overview() -> GraphicsOverview {
         valorant_gpu_high_perf: read_gpu_high_perf_status(val_exe.as_deref()),
         league_gpu_high_perf: read_gpu_high_perf_status(lol_exe.as_deref()),
         tft_gpu_high_perf: read_gpu_high_perf_status(tft_exe.as_deref()),
+        valorant_preset: read_active_preset(GameId::Valorant),
+        league_preset: read_active_preset(GameId::LeagueOfLegends),
+        tft_preset: read_active_preset(GameId::TeamfightTactics),
     }
 }
 
@@ -501,6 +504,56 @@ pub fn patch_ini_section(
     result
 }
 
+/// Every graphics config file RiotBoost would patch for `game`.
+fn config_paths(game: GameId) -> Vec<PathBuf> {
+    match game {
+        GameId::Valorant => find_valorant_configs(),
+        GameId::TeamfightTactics => find_tft_config().into_iter().collect(),
+        GameId::LeagueOfLegends => find_league_config().into_iter().collect(),
+    }
+}
+
+/// Returns the preset whose every key currently has the preset's value in `content`.
+pub fn detect_preset(game: GameId, content: &str) -> Option<GraphicsPreset> {
+    [
+        GraphicsPreset::CompetitiveFps,
+        GraphicsPreset::Balanced,
+        GraphicsPreset::Quality,
+    ]
+    .into_iter()
+    .find(|preset| {
+        let (section, expected) = preset_ini_updates(game, *preset);
+        let header = format!("[{section}]");
+        let mut in_section = false;
+        let mut current: BTreeMap<&str, &str> = BTreeMap::new();
+        for line in content.lines().map(str::trim) {
+            if line.starts_with('[') && line.ends_with(']') {
+                in_section = line.eq_ignore_ascii_case(&header);
+            } else if in_section {
+                if let Some((key, value)) = line.split_once('=') {
+                    current.insert(key.trim(), value.trim());
+                }
+            }
+        }
+        expected
+            .iter()
+            .all(|(key, value)| current.get(key) == Some(value))
+    })
+}
+
+/// Reads the preset in effect from disk; `None` unless all of the game's config files agree.
+fn read_active_preset(game: GameId) -> Option<GraphicsPreset> {
+    let mut active = None;
+    for path in config_paths(game) {
+        let found = detect_preset(game, &fs::read_to_string(path).ok()?)?;
+        if active.is_some_and(|preset| preset != found) {
+            return None;
+        }
+        active = Some(found);
+    }
+    active
+}
+
 /// Applies a safe graphics preset to LoL/TFT (`game.cfg`) or Valorant (`GameUserSettings.ini`).
 /// Always verifies backup succeeds before atomic replacement.
 pub fn apply_graphics_preset(
@@ -508,11 +561,7 @@ pub fn apply_graphics_preset(
     preset: GraphicsPreset,
     store: &RollbackStore,
 ) -> AppResult<ActionResult> {
-    let targets: Vec<PathBuf> = match game {
-        GameId::Valorant => find_valorant_configs(),
-        GameId::TeamfightTactics => find_tft_config().into_iter().collect(),
-        GameId::LeagueOfLegends => find_league_config().into_iter().collect(),
-    };
+    let targets = config_paths(game);
 
     if targets.is_empty() {
         return Err(AppError::InvalidInput(format!(
@@ -632,6 +681,30 @@ mod tests {
         assert_eq!(infer_gpu_vendor("NVIDIA GeForce RTX 4060"), "NVIDIA");
         assert_eq!(infer_gpu_vendor("AMD Radeon RX 7600"), "AMD");
         assert_eq!(infer_gpu_vendor("Intel(R) Iris(R) Xe Graphics"), "Intel");
+    }
+
+    #[test]
+    fn detects_only_a_fully_applied_preset() {
+        let sample =
+            "[Other]\r\nsg.ShadowQuality=9\r\n\r\n[ScalabilityGroups]\r\nsg.ShadowQuality=3\r\n";
+        for game in [
+            GameId::Valorant,
+            GameId::TeamfightTactics,
+            GameId::LeagueOfLegends,
+        ] {
+            assert_eq!(detect_preset(game, sample), None);
+            for preset in [
+                GraphicsPreset::CompetitiveFps,
+                GraphicsPreset::Balanced,
+                GraphicsPreset::Quality,
+            ] {
+                let (section, updates) = preset_ini_updates(game, preset);
+                let patched = patch_ini_section(sample, section, &updates);
+                assert_eq!(detect_preset(game, &patched), Some(preset));
+                let edited = patched.replace("ShadowQuality=", "ShadowQuality=7");
+                assert_eq!(detect_preset(game, &edited), None);
+            }
+        }
     }
 
     #[test]
