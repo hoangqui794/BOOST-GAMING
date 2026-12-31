@@ -60,10 +60,19 @@ impl ProcessMonitor {
                     memory_mb,
                     cpu_percent,
                 });
+            } else if lower == GameId::TeamfightTactics.process_name().to_ascii_lowercase() {
+                active_games.push(DetectedGame {
+                    id: GameId::TeamfightTactics,
+                    name: GameId::TeamfightTactics.display_name().to_string(),
+                    process_name: name.clone(),
+                    pid: pid.as_u32(),
+                    memory_mb,
+                    cpu_percent,
+                });
             } else if lower == GameId::LeagueOfLegends.process_name().to_ascii_lowercase() {
                 active_games.push(DetectedGame {
                     id: GameId::LeagueOfLegends,
-                    name: "LoL / Đấu Trường Chân Lý (TFT)".to_string(),
+                    name: GameId::LeagueOfLegends.display_name().to_string(),
                     process_name: name.clone(),
                     pid: pid.as_u32(),
                     memory_mb,
@@ -123,6 +132,7 @@ impl ProcessMonitor {
             ProcessRefreshKind::everything().without_cpu(),
         );
         let val_name = GameId::Valorant.process_name().to_ascii_lowercase();
+        let tft_name = GameId::TeamfightTactics.process_name().to_ascii_lowercase();
         let lol_name = GameId::LeagueOfLegends.process_name().to_ascii_lowercase();
         let mut games = Vec::new();
 
@@ -139,10 +149,19 @@ impl ProcessMonitor {
                     memory_mb,
                     cpu_percent: 0.0,
                 });
+            } else if lower == tft_name {
+                games.push(DetectedGame {
+                    id: GameId::TeamfightTactics,
+                    name: GameId::TeamfightTactics.display_name().to_string(),
+                    process_name: name,
+                    pid: pid.as_u32(),
+                    memory_mb,
+                    cpu_percent: 0.0,
+                });
             } else if lower == lol_name {
                 games.push(DetectedGame {
                     id: GameId::LeagueOfLegends,
-                    name: "LoL / Đấu Trường Chân Lý (TFT)".to_string(),
+                    name: GameId::LeagueOfLegends.display_name().to_string(),
                     process_name: name,
                     pid: pid.as_u32(),
                     memory_mb,
@@ -242,10 +261,10 @@ impl ProcessMonitor {
             ProcessRefreshKind::everything().without_cpu(),
         );
         let target = game.process_name().to_ascii_lowercase();
-        let found = sys
-            .processes()
-            .values()
-            .any(|p| p.name().to_string_lossy().to_ascii_lowercase() == target);
+        let found = sys.processes().values().any(|p| {
+            let lower = p.name().to_string_lossy().to_ascii_lowercase();
+            lower == target || (game == GameId::TeamfightTactics && lower == "tftclient.exe")
+        });
         Ok(found)
     }
 }

@@ -132,10 +132,13 @@ export interface GraphicsOverview {
   transparencyEnabled: boolean | null;
   valorantConfigFound: boolean;
   leagueConfigFound: boolean;
+  tftConfigFound: boolean;
   valorantExeFound: boolean;
   leagueExeFound: boolean;
+  tftExeFound: boolean;
   valorantGpuHighPerf: boolean;
   leagueGpuHighPerf: boolean;
+  tftGpuHighPerf: boolean;
 }
 
 export interface RollbackEntry {
@@ -204,3 +207,11 @@ export interface IpcError {
 }
 
 export type NavTab = 'overview' | 'network' | 'graphics' | 'optimizer' | 'security';
+
+/** How many CPU/RAM samples the overview chart keeps (one every 5 s while visible). */
+export const HISTORY_SLOTS = 60;
+
+export interface MetricSample {
+  cpu: number;
+  ram: number;
+}

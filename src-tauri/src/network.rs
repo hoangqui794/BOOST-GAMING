@@ -16,6 +16,7 @@ use winreg::{enums::*, RegKey};
 const QOS_ROOT_PATH: &str = r"SOFTWARE\Policies\Microsoft\Windows\QoS";
 const QOS_POLICY_VALORANT: &str = "RiotBoost_Valorant";
 const QOS_POLICY_LEAGUE: &str = "RiotBoost_League";
+const QOS_POLICY_TFT: &str = "RiotBoost_TFT";
 const MULTIMEDIA_PROFILE_PATH: &str =
     r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile";
 const TCPIP_INTERFACES_PATH: &str =
@@ -164,6 +165,9 @@ pub fn read_network_tweaks_status() -> NetworkTweaksStatus {
         .is_ok()
         && hklm
             .open_subkey_with_flags(format!(r"{QOS_ROOT_PATH}\{QOS_POLICY_LEAGUE}"), KEY_READ)
+            .is_ok()
+        && hklm
+            .open_subkey_with_flags(format!(r"{QOS_ROOT_PATH}\{QOS_POLICY_TFT}"), KEY_READ)
             .is_ok();
 
     let throttling_disabled = hklm
@@ -240,10 +244,15 @@ pub fn set_game_qos_policy(enabled: bool, store: &RollbackStore) -> AppResult<Ac
             QOS_POLICY_LEAGUE,
             crate::models::GameId::LeagueOfLegends.process_name(),
         )?;
+        write_single_qos_policy(
+            &qos_root,
+            QOS_POLICY_TFT,
+            crate::models::GameId::TeamfightTactics.process_name(),
+        )?;
         let id = store.record_snapshot("network_qos", "riot_dscp_46", "absent", "enabled")?;
         Ok(ActionResult {
             ok: true,
-            message: "Đã bật QoS DSCP 46 ưu tiên gói tin Valorant & LoL/TFT.".into(),
+            message: "Đã bật QoS DSCP 46 ưu tiên gói tin Valorant, TFT & LoL.".into(),
             bytes_freed: None,
             files_removed: None,
             backup_id: Some(id),
@@ -275,7 +284,7 @@ pub fn remove_game_qos_policy_raw() -> AppResult<()> {
     let Ok(qos_root) = hklm.open_subkey_with_flags(QOS_ROOT_PATH, KEY_WRITE) else {
         return Ok(());
     };
-    for name in [QOS_POLICY_VALORANT, QOS_POLICY_LEAGUE] {
+    for name in [QOS_POLICY_VALORANT, QOS_POLICY_LEAGUE, QOS_POLICY_TFT] {
         if let Err(err) = qos_root.delete_subkey_all(name) {
             if err.kind() != std::io::ErrorKind::NotFound {
                 return Err(AppError::Io(err.kind().to_string()));
@@ -638,7 +647,7 @@ pub fn network_preview_changes() -> Vec<PreviewChange> {
             category: "QoS".into(),
             target: r"HKLM\SOFTWARE\Policies\Microsoft\Windows\QoS".into(),
             action:
-                "Ưu tiên gói tin DSCP 46 cho VALORANT-Win64-Shipping.exe & League of Legends.exe"
+                "Ưu tiên gói tin DSCP 46 cho Valorant, TFT & LoL (TFTClient-Win64-Shipping.exe)"
                     .into(),
             requires_admin: true,
             vanguard_safe: true,

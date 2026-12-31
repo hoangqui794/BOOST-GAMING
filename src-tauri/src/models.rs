@@ -29,8 +29,8 @@ impl GameId {
     pub const fn process_name(self) -> &'static str {
         match self {
             Self::Valorant => "VALORANT-Win64-Shipping.exe",
-            // TFT shares the League of Legends game engine executable.
-            Self::LeagueOfLegends | Self::TeamfightTactics => "League of Legends.exe",
+            Self::LeagueOfLegends => "League of Legends.exe",
+            Self::TeamfightTactics => "TFTClient-Win64-Shipping.exe",
         }
     }
 }
@@ -345,10 +345,13 @@ pub struct GraphicsOverview {
     pub transparency_enabled: Option<bool>,
     pub valorant_config_found: bool,
     pub league_config_found: bool,
+    pub tft_config_found: bool,
     pub valorant_exe_found: bool,
     pub league_exe_found: bool,
+    pub tft_exe_found: bool,
     pub valorant_gpu_high_perf: bool,
     pub league_gpu_high_perf: bool,
+    pub tft_gpu_high_perf: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]

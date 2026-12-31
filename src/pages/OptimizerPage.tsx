@@ -1,16 +1,16 @@
 import { useEffect, useState } from 'react';
+import { RefreshCw, Search, Sparkles, Trash2 } from 'lucide-react';
 import {
-  AlertTriangle,
-  BatteryCharging,
-  Bot,
-  Eye,
-  Power,
-  RefreshCw,
-  Search,
-  ServerCog,
-  Sparkles,
-  Trash2,
-} from 'lucide-react';
+  Badge,
+  Button,
+  Code,
+  Empty,
+  PageHeader,
+  Section,
+  SettingRow,
+  Switch,
+  Table,
+} from '../components/ui';
 import { formatBytes, formatPowerPlanLabel } from '../lib/format';
 import type {
   AutomationSettings,
@@ -46,11 +46,29 @@ interface OptimizerPageProps {
   onToggleService: (id: SafeServiceId, running: boolean) => void;
 }
 
+// Labels match formatPowerPlanLabel(), which is how the active plan is recognised.
 const POWER_MODES: Array<{ id: PowerPlanMode; label: string; desc: string }> = [
   { id: 'high_performance', label: 'High Performance', desc: 'Giữ xung CPU ổn định khi combat' },
   { id: 'balanced', label: 'Balanced', desc: 'Mặc định Windows, mát máy khi nghỉ' },
   { id: 'power_saver', label: 'Power Saver', desc: 'Tiết kiệm pin (không khuyên dùng khi chơi)' },
 ];
+
+type OptimizerView = 'auto' | 'cleaner' | 'startup' | 'services' | 'commands';
+
+const VIEWS: Array<{ id: OptimizerView; label: string }> = [
+  { id: 'auto', label: 'Tự động & nguồn điện' },
+  { id: 'cleaner', label: 'Dọn rác' },
+  { id: 'startup', label: 'Khởi động cùng Windows' },
+  { id: 'services', label: 'Windows Service' },
+  { id: 'commands', label: 'Lệnh sẽ chạy' },
+];
+
+const SERVICE_STATUS: Record<string, string> = {
+  running: 'Đang chạy',
+  stopped: 'Đã dừng',
+  pending: 'Đang chuyển',
+  not_installed: 'Không có',
+};
 
 const RAM_THRESHOLDS = [65, 75, 80, 85] as const;
 
@@ -76,6 +94,7 @@ export function OptimizerPage({
   onToggleService,
 }: OptimizerPageProps) {
   const settings = automation?.settings;
+  const [view, setView] = useState<OptimizerView>('auto');
   const [selectedTargets, setSelectedTargets] = useState<CleanupTarget[]>([
     'user_temp',
     'windows_temp',
@@ -123,504 +142,350 @@ export function OptimizerPage({
     onCleanJunk(selectedTargets);
   };
 
+  const activePlanLabel = formatPowerPlanLabel(activePowerPlan);
+
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-white">Tối ưu Hệ thống</h1>
-        <p className="mt-1 text-sm text-slate-400">
-          Cấu hình Auto-Boost, Auto-RAM, quét & dọn rác thông minh (Temp, Thùng rác, Logs), và kiểm tra app khởi động.
-        </p>
+    <div className="space-y-5">
+      <PageHeader
+        title="Tối ưu hệ thống"
+        note="Tự động hóa khi vào game, dọn rác và quản lý những gì chạy ngầm."
+      />
+
+      <div role="group" aria-label="Nhóm công cụ" className="flex flex-wrap gap-1 rounded-lg bg-panel p-1">
+        {VIEWS.map((v) => (
+          <button
+            key={v.id}
+            type="button"
+            aria-pressed={view === v.id}
+            onClick={() => setView(v.id)}
+            className={`h-9 rounded-md px-3.5 text-[13px] font-semibold transition-colors ${
+              view === v.id ? 'bg-brand text-white' : 'text-mute hover:bg-raised hover:text-ink'
+            }`}
+          >
+            {v.label}
+          </button>
+        ))}
       </div>
 
-      {settings && (
-        <section className="rounded-xl border border-slate-800/80 bg-slate-900/60 p-5 backdrop-blur-md">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Bot className="h-5 w-5 text-emerald-400" aria-hidden="true" />
-              <h2 className="text-lg font-semibold tracking-tight text-slate-100">
-                Tự động hóa thông minh (Auto-Boost & Auto-RAM)
-              </h2>
-            </div>
-            <button
-              type="button"
-              onClick={onTrimRam}
-              disabled={trimming}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition-all hover:bg-emerald-500 disabled:opacity-60"
+      {view === 'auto' && settings && (
+        <>
+          <Section title="Khi vào game Riot">
+            <SettingRow
+              title="Auto-Boost"
+              note="Tăng Power Plan, tắt hiệu ứng trong suốt và dọn RAM khi mở game, tự hoàn tác khi thoát."
             >
-              <Sparkles className={`h-4 w-4 ${trimming ? 'animate-spin' : ''}`} aria-hidden="true" />
-              {trimming ? 'Đang dọn...' : 'Dọn RAM ngay'}
-            </button>
-          </div>
-
-          <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
-            <button
-              type="button"
-              onClick={() => patch({ autoBoostEnabled: !settings.autoBoostEnabled })}
-              className={`flex min-h-[44px] flex-col items-start rounded-xl border p-4 text-left transition-all ${
-                settings.autoBoostEnabled
-                  ? 'border-emerald-500/30 bg-emerald-500/10'
-                  : 'border-slate-700 bg-slate-950/60 hover:bg-slate-800/50'
-              }`}
+              <Switch
+                label="Auto-Boost khi vào game"
+                checked={settings.autoBoostEnabled}
+                onChange={(v) => patch({ autoBoostEnabled: v })}
+              />
+            </SettingRow>
+            <SettingRow
+              title="Tạm dừng service thừa"
+              badge={!isElevated && <Badge tone="warn">Cần Admin</Badge>}
+              note="Dừng WSearch, BITS, DiagTrack, WerSvc khi mở game và bật lại khi thoát."
             >
-              <span className="text-sm font-semibold text-white">Auto-Boost khi vào game</span>
-              <span className="mt-1 text-xs text-slate-300">
-                {settings.autoBoostEnabled
-                  ? 'BẬT · Tự tăng Power Plan, tắt Transparency, dọn RAM khi mở game Riot & hoàn tác khi thoát'
-                  : 'TẮT · Bấm để bật'}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => patch({ autoHideOnGame: !settings.autoHideOnGame })}
-              className={`flex min-h-[44px] flex-col items-start rounded-xl border p-4 text-left transition-all ${
-                settings.autoHideOnGame
-                  ? 'border-blue-500/30 bg-blue-600/15'
-                  : 'border-slate-700 bg-slate-950/60 hover:bg-slate-800/50'
-              }`}
+              <Switch
+                label="Tạm dừng service thừa khi vào game"
+                checked={settings.autoPauseServicesOnGame}
+                onChange={(v) => patch({ autoPauseServicesOnGame: v })}
+              />
+            </SettingRow>
+            <SettingRow
+              title="Ẩn xuống khay hệ thống"
+              note="Ẩn cửa sổ RiotBoost khi vào trận để gần như không tốn CPU."
             >
-              <span className="text-sm font-semibold text-white">Tự ẩn xuống Tray</span>
-              <span className="mt-1 text-xs text-slate-300">
-                {settings.autoHideOnGame
-                  ? 'BẬT · Ẩn cửa sổ khi vào trận để tốn ~0% CPU'
-                  : 'TẮT · Giữ nguyên cửa sổ'}
-              </span>
-            </button>
+              <Switch
+                label="Ẩn xuống khay hệ thống khi vào game"
+                checked={settings.autoHideOnGame}
+                onChange={(v) => patch({ autoHideOnGame: v })}
+              />
+            </SettingRow>
+          </Section>
 
-            <button
-              type="button"
-              onClick={() => patch({ autoRamCleanEnabled: !settings.autoRamCleanEnabled })}
-              className={`flex min-h-[44px] flex-col items-start rounded-xl border p-4 text-left transition-all ${
-                settings.autoRamCleanEnabled
-                  ? 'border-emerald-500/30 bg-emerald-500/10'
-                  : 'border-slate-700 bg-slate-950/60 hover:bg-slate-800/50'
-              }`}
+          <Section
+            title="Tự động dọn RAM"
+            note={`Đã tự dọn ${automation.totalAutoRamCleans} lần.`}
+            actions={
+              <Button variant="primary" onClick={onTrimRam} disabled={trimming}>
+                <Sparkles
+                  className={`h-4 w-4 ${trimming ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+                {trimming ? 'Đang dọn...' : 'Dọn RAM ngay'}
+              </Button>
+            }
+          >
+            <SettingRow
+              title="Dọn khi RAM chạm ngưỡng"
+              note={`Mỗi lần dọn cách nhau ít nhất ${settings.ramCooldownSecs} giây. Tắt thì chỉ dọn thủ công.`}
             >
-              <span className="text-sm font-semibold text-white">Tự động dọn RAM</span>
-              <span className="mt-1 text-xs text-slate-300">
-                {settings.autoRamCleanEnabled
-                  ? `BẬT · Trim working-set khi RAM ≥ ${settings.ramThresholdPercent}% (cooldown ${settings.ramCooldownSecs}s)`
-                  : 'TẮT · Chỉ dọn thủ công'}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => patch({ inGameSmartCooldown: !settings.inGameSmartCooldown })}
-              className={`flex min-h-[44px] flex-col items-start rounded-xl border p-4 text-left transition-all ${
-                settings.inGameSmartCooldown
-                  ? 'border-blue-500/30 bg-blue-600/15'
-                  : 'border-slate-700 bg-slate-950/60 hover:bg-slate-800/50'
-              }`}
+              <Switch
+                label="Tự động dọn RAM"
+                checked={settings.autoRamCleanEnabled}
+                onChange={(v) => patch({ autoRamCleanEnabled: v })}
+              />
+            </SettingRow>
+            <SettingRow title="Ngưỡng RAM" note="Đặt càng thấp thì dọn càng thường xuyên.">
+              <div role="group" aria-label="Ngưỡng tự dọn RAM" className="flex gap-1">
+                {RAM_THRESHOLDS.map((th) => (
+                  <button
+                    key={th}
+                    type="button"
+                    aria-pressed={settings.ramThresholdPercent === th}
+                    onClick={() => patch({ ramThresholdPercent: th })}
+                    className={`num h-9 rounded-md px-3 text-[15px] transition-colors ${
+                      settings.ramThresholdPercent === th
+                        ? 'bg-brand text-white'
+                        : 'bg-raised text-ink hover:bg-line'
+                    }`}
+                  >
+                    {th}%
+                  </button>
+                ))}
+              </div>
+            </SettingRow>
+            <SettingRow
+              title="Chống khựng trong trận"
+              note="Khi đang chơi, chỉ dọn từ 80% RAM trở lên và giãn cách ít nhất 180 giây."
             >
-              <span className="text-sm font-semibold text-white">Chống khựng trong trận</span>
-              <span className="mt-1 text-xs text-slate-300">
-                {settings.inGameSmartCooldown
-                  ? 'BẬT · Khi đang chơi Riot, nâng ngưỡng RAM ≥80% & giãn cooldown 180s'
-                  : 'TẮT · Dùng ngưỡng cố định cả khi trong trận'}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() =>
-                patch({ autoPauseServicesOnGame: !settings.autoPauseServicesOnGame })
-              }
-              className={`flex min-h-[44px] flex-col items-start rounded-xl border p-4 text-left transition-all md:col-span-2 ${
-                settings.autoPauseServicesOnGame
-                  ? 'border-amber-500/30 bg-amber-500/10'
-                  : 'border-slate-700 bg-slate-950/60 hover:bg-slate-800/50'
-              }`}
-            >
-              <span className="text-sm font-semibold text-white">
-                Tạm dừng Service thừa khi vào game
-              </span>
-              <span className="mt-1 text-xs text-slate-300">
-                {settings.autoPauseServicesOnGame
-                  ? 'BẬT · Tự dừng WSearch, BITS, DiagTrack, WerSvc khi mở game Riot & tự bật lại khi thoát (cần Admin)'
-                  : 'TẮT · Giữ nguyên trạng thái Windows Service'}
-              </span>
-            </button>
-          </div>
-
-          <div className="mt-4 flex flex-wrap items-center gap-2">
-            <span className="text-xs text-slate-400">Ngưỡng Auto-RAM:</span>
-            {RAM_THRESHOLDS.map((th) => (
-              <button
-                key={th}
-                type="button"
-                onClick={() => patch({ ramThresholdPercent: th })}
-                className={`min-h-[36px] rounded-full border px-3 text-xs font-semibold transition-all ${
-                  settings.ramThresholdPercent === th
-                    ? 'border-blue-500/40 bg-blue-600/20 text-blue-300'
-                    : 'border-slate-700 bg-slate-950/60 text-slate-300 hover:bg-slate-800'
-                }`}
-              >
-                ≥ {th}%
-              </button>
-            ))}
-            <span className="ml-auto text-xs text-slate-400">
-              Cooldown hiện tại: {settings.ramCooldownSecs}s · Đã dọn tự động: {automation.totalAutoRamCleans} lần
-            </span>
-          </div>
-        </section>
+              <Switch
+                label="Chống khựng trong trận"
+                checked={settings.inGameSmartCooldown}
+                onChange={(v) => patch({ inGameSmartCooldown: v })}
+              />
+            </SettingRow>
+          </Section>
+        </>
       )}
 
-      <section className="rounded-xl border border-slate-800/80 bg-slate-900/60 p-5 backdrop-blur-md">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <Trash2 className="h-5 w-5 text-emerald-400" aria-hidden="true" />
-            <div>
-              <h2 className="text-lg font-semibold tracking-tight text-slate-100">
-                Quét & Dọn Rác Hệ Thống (Smart Cleaner)
-              </h2>
-              <p className="text-xs text-slate-400">
-                Quét dung lượng trước khi xóa: %TEMP%, Windows\Temp, Thùng rác, Crash Dumps, Riot Logs và Shader Cache.
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={onScanJunk}
-              disabled={scanningJunk || cleaningJunk}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-slate-700 bg-transparent px-4 py-2 text-sm font-medium text-slate-200 transition-all hover:bg-slate-800/60 disabled:opacity-60"
-            >
-              <Search className={`h-4 w-4 ${scanningJunk ? 'animate-spin' : ''}`} aria-hidden="true" />
-              {scanningJunk ? 'Đang quét...' : 'Quét rác ngay'}
-            </button>
-            <button
-              type="button"
-              onClick={handleCleanClick}
-              disabled={
-                cleaningJunk ||
-                scanningJunk ||
-                junkReports.length === 0 ||
-                selectedTargets.length === 0
-              }
-              className={`inline-flex min-h-[44px] items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium text-white shadow-sm transition-all active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 ${
-                confirmRecycle ? 'bg-rose-600 hover:bg-rose-500' : 'bg-blue-600 hover:bg-blue-500'
-              }`}
-            >
-              <Trash2 className="h-4 w-4" aria-hidden="true" />
-              {cleaningJunk
-                ? 'Đang dọn...'
-                : confirmRecycle
-                  ? 'Xác nhận xóa Thùng rác?'
-                  : `Dọn các mục đã chọn (${formatBytes(selectedBytes)})`}
-            </button>
-          </div>
-        </div>
-
-        {junkReports.length === 0 ? (
-          <div className="mt-4 rounded-xl border border-dashed border-slate-700/80 p-8 text-center">
-            <Search className="mx-auto h-6 w-6 text-slate-500" aria-hidden="true" />
-            <p className="mt-2 text-sm text-slate-400">
-              Bấm <strong className="text-slate-200">Quét rác ngay</strong> để thống kê dung lượng từng nhóm trước khi dọn an toàn.
-            </p>
-          </div>
-        ) : (
-          <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
-            {junkReports.map((item) => {
-              const checked = selectedTargets.includes(item.id);
+      {view === 'auto' && (
+        <Section title="Power Plan" note={`Đang dùng: ${activePlanLabel}`}>
+          <div className="grid gap-2 min-[860px]:grid-cols-3">
+            {POWER_MODES.map((mode) => {
+              const active = mode.label === activePlanLabel;
               return (
-                <label
-                  key={item.id}
-                  className={`flex cursor-pointer items-start gap-3 rounded-xl border p-4 transition-all ${
-                    checked
-                      ? 'border-blue-500/40 bg-blue-600/10'
-                      : 'border-slate-800/80 bg-slate-950/60 hover:border-slate-700'
+                <button
+                  key={mode.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => onSwitchPowerPlan(mode.id)}
+                  className={`rounded-md px-4 py-3 text-left transition-colors ${
+                    active ? 'bg-brand text-white' : 'bg-raised hover:bg-line'
                   }`}
                 >
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={() => toggleTarget(item.id)}
-                    className="mt-1 h-4 w-4 shrink-0 accent-blue-500"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-sm font-semibold text-white">{item.label}</span>
-                      <span className="rounded-full border border-slate-700 bg-slate-900 px-2.5 py-0.5 font-mono text-xs font-semibold text-emerald-300">
-                        {formatBytes(item.bytes)}
-                      </span>
-                    </div>
-                    <p className="mt-1 text-xs leading-relaxed text-slate-400">{item.description}</p>
-                    <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
-                      <span>{item.fileCount} mục</span>
-                      {item.requiresGameClosed && (
-                        <span className="rounded-full border border-slate-700 bg-slate-800/70 px-2 py-0.5 text-slate-300">
-                          Cần đóng game
-                        </span>
-                      )}
-                    </div>
-                    {item.warning && (
-                      <div className="mt-2 flex items-start gap-1.5 rounded-lg border border-amber-500/20 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-300">
-                        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        <span>{item.warning}</span>
-                      </div>
-                    )}
-                  </div>
-                </label>
+                  <span className="block font-semibold">{mode.label}</span>
+                  <span className={`block text-[13px] ${active ? 'text-white' : 'text-mute'}`}>
+                    {mode.desc}
+                  </span>
+                </button>
               );
             })}
           </div>
-        )}
+        </Section>
+      )}
 
-        <p className="mt-4 text-xs leading-relaxed text-slate-400">
-          Bảo vệ an toàn: RiotBoost chủ đích <strong className="text-slate-200">KHÔNG</strong> xóa{' '}
-          <code className="rounded bg-slate-800 px-1 py-0.5 font-mono text-slate-300">Windows Prefetch</code>{' '}
-          (làm chậm mở ứng dụng/game) và <strong className="text-slate-200">KHÔNG</strong> chạm cookie, mật khẩu hay phiên đăng nhập trình duyệt.
-        </p>
-      </section>
-
-      <section className="rounded-xl border border-slate-800/80 bg-slate-900/60 p-5 backdrop-blur-md">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <Power className="h-5 w-5 text-amber-400" aria-hidden="true" />
+      {view === 'cleaner' && (
+        <Section
+          title="Dọn rác hệ thống"
+          note="Quét để xem dung lượng từng nhóm trước, rồi chọn mục muốn dọn."
+          actions={
+            <>
+              <Button
+                variant={junkReports.length === 0 ? 'primary' : 'secondary'}
+                onClick={onScanJunk}
+                disabled={scanningJunk || cleaningJunk}
+              >
+                <Search
+                  className={`h-4 w-4 ${scanningJunk ? 'animate-pulse' : ''}`}
+                  aria-hidden="true"
+                />
+                {scanningJunk ? 'Đang quét...' : junkReports.length === 0 ? 'Quét rác' : 'Quét lại'}
+              </Button>
+              {junkReports.length > 0 && (
+                <Button
+                  variant={confirmRecycle ? 'danger' : 'primary'}
+                  onClick={handleCleanClick}
+                  disabled={cleaningJunk || scanningJunk || selectedTargets.length === 0}
+                >
+                  <Trash2 className="h-4 w-4" aria-hidden="true" />
+                  {cleaningJunk
+                    ? 'Đang dọn...'
+                    : confirmRecycle
+                      ? 'Xác nhận xóa cả Thùng rác?'
+                      : `Dọn ${formatBytes(selectedBytes)}`}
+                </Button>
+              )}
+            </>
+          }
+        >
+          {junkReports.length === 0 ? (
+            <Empty>
+              Chưa quét. App sẽ xem %TEMP%, {'Windows\\Temp'}, Thùng rác, Crash Dumps, log Riot và Shader
+              Cache.
+            </Empty>
+          ) : (
             <div>
-              <h2 className="text-lg font-semibold tracking-tight text-slate-100">
-                Quét Ứng dụng Khởi động cùng Windows (Startup Scanner)
-              </h2>
-              <p className="text-xs text-slate-400">
-                Chế độ chỉ đọc từ Registry Run — phát hiện app gây nặng RAM ngay khi bật máy (tắt an toàn trong Task Manager → Startup Apps).
-              </p>
+              {junkReports.map((item) => (
+                <label
+                  key={item.id}
+                  className="flex cursor-pointer items-start gap-3.5 border-t border-line py-3 first:border-t-0 first:pt-0"
+                >
+                  <input
+                    type="checkbox"
+                    checked={selectedTargets.includes(item.id)}
+                    onChange={() => toggleTarget(item.id)}
+                    className="mt-0.5 h-[18px] w-[18px] shrink-0 accent-brand-hover"
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold">{item.label}</span>
+                      {item.requiresGameClosed && <Badge>Cần đóng game</Badge>}
+                    </span>
+                    <span className="block text-[13px] text-mute">{item.description}</span>
+                    {item.warning && (
+                      <span className="block text-[13px] text-warn">{item.warning}</span>
+                    )}
+                  </span>
+                  <span className="shrink-0 text-right">
+                    <span className="num block text-lg leading-tight font-semibold">
+                      {formatBytes(item.bytes)}
+                    </span>
+                    <span className="block text-[13px] text-mute">{item.fileCount} mục</span>
+                  </span>
+                </label>
+              ))}
             </div>
-          </div>
-          <button
-            type="button"
-            onClick={onScanStartup}
-            disabled={scanningStartup}
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-slate-700 bg-transparent px-4 py-2 text-sm font-medium text-slate-200 transition-all hover:bg-slate-800/60 disabled:opacity-60"
-          >
-            <Search className={`h-4 w-4 ${scanningStartup ? 'animate-spin' : ''}`} aria-hidden="true" />
-            {scanningStartup ? 'Đang quét...' : 'Quét Startup'}
-          </button>
-        </div>
-
-        {startupApps.length === 0 ? (
-          <p className="mt-4 rounded-xl border border-dashed border-slate-700/80 p-6 text-center text-sm text-slate-400">
-            Bấm <strong className="text-slate-200">Quét Startup</strong> để xem danh sách app tự chạy cùng Windows.
+          )}
+          <p className="mt-4 max-w-[80ch] text-[13px] text-mute">
+            RiotBoost không xóa Windows Prefetch (xóa đi làm app và game mở chậm hơn), không chạm
+            cookie, mật khẩu hay phiên đăng nhập trình duyệt.
           </p>
-        ) : (
-          <div className="mt-4 overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead>
-                <tr className="border-b border-slate-800/80 text-xs text-slate-400">
-                  <th className="pb-2.5 font-medium">Ứng dụng</th>
-                  <th className="pb-2.5 font-medium">Phạm vi</th>
-                  <th className="pb-2.5 font-medium">Đánh giá</th>
-                  <th className="pb-2.5 font-medium">Đường dẫn lệnh</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/60 text-xs text-slate-300">
-                {startupApps.map((app) => (
-                  <tr key={`${app.scope}-${app.name}`}>
-                    <td className="py-2.5 pr-3 font-medium text-white">{app.name}</td>
-                    <td className="py-2.5 pr-3">
-                      <span className="rounded-full border border-slate-700 bg-slate-800/70 px-2 py-0.5 text-[11px] text-slate-200">
-                        {app.scope}
-                      </span>
-                    </td>
-                    <td className="py-2.5 pr-3">
-                      {app.heavyHint ? (
-                        <span className="rounded-full border border-amber-500/20 bg-amber-500/10 px-2.5 py-0.5 font-semibold text-amber-400">
-                          Gây nặng RAM khi mở máy
-                        </span>
-                      ) : (
-                        <span className="text-slate-400">Bình thường</span>
-                      )}
-                    </td>
-                    <td className="max-w-xs truncate py-2.5 font-mono text-[11px] text-slate-400" title={app.command}>
-                      {app.command}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+        </Section>
+      )}
 
-      <section className="rounded-xl border border-slate-800/80 bg-slate-900/60 p-5 backdrop-blur-md">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <ServerCog className="h-5 w-5 text-blue-400" aria-hidden="true" />
-            <div>
-              <h2 className="text-lg font-semibold tracking-tight text-slate-100">
-                Quản lý Windows Service an toàn (Allow-list)
-              </h2>
-              <p className="text-xs text-slate-400">
-                Chỉ tác động đúng 7 service không thiết yếu khi chơi game — luôn có snapshot để bật lại 1 chạm.
-              </p>
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {!isElevated && (
-              <span className="rounded-full border border-amber-500/20 bg-amber-500/10 px-2.5 py-0.5 text-xs font-semibold text-amber-400">
-                Cần chạy Admin để Dừng/Bật
-              </span>
-            )}
-            <button
-              type="button"
-              onClick={onRefreshServices}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-slate-700 bg-transparent px-4 py-2 text-xs font-medium text-slate-200 transition-all hover:bg-slate-800/60"
+      {view === 'startup' && (
+        <Section
+          title="App khởi động cùng Windows"
+          note="Chỉ đọc từ Registry, không thay đổi gì. Muốn tắt app nào, mở Task Manager → Startup Apps."
+          actions={
+            <Button
+              variant={startupApps.length === 0 ? 'primary' : 'secondary'}
+              onClick={onScanStartup}
+              disabled={scanningStartup}
             >
-              <RefreshCw className="h-4 w-4" aria-hidden="true" />
-              Làm mới trạng thái
-            </button>
-          </div>
-        </div>
+              <Search
+                className={`h-4 w-4 ${scanningStartup ? 'animate-pulse' : ''}`}
+                aria-hidden="true"
+              />
+              {scanningStartup ? 'Đang quét...' : startupApps.length === 0 ? 'Quét' : 'Quét lại'}
+            </Button>
+          }
+        >
+          {startupApps.length === 0 ? (
+            <Empty>Chưa quét. Bấm Quét để xem app nào tự chạy khi bật máy.</Empty>
+          ) : (
+            <Table head={['Ứng dụng', 'Phạm vi', 'Đánh giá', 'Lệnh']}>
+              {startupApps.map((app) => (
+                <tr key={`${app.scope}-${app.name}`}>
+                  <td className="font-semibold">{app.name}</td>
+                  <td className="text-mute">{app.scope}</td>
+                  <td>
+                    {app.heavyHint ? (
+                      <Badge tone="warn">Nặng RAM khi mở máy</Badge>
+                    ) : (
+                      <span className="text-mute">Bình thường</span>
+                    )}
+                  </td>
+                  <td className="max-w-xs truncate font-mono text-xs text-mute" title={app.command}>
+                    {app.command}
+                  </td>
+                </tr>
+              ))}
+            </Table>
+          )}
+        </Section>
+      )}
 
-        <div className="mt-4 overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead>
-              <tr className="border-b border-slate-800/80 text-xs text-slate-400">
-                <th className="pb-2.5 font-medium">Service</th>
-                <th className="pb-2.5 font-medium">Trạng thái</th>
-                <th className="pb-2.5 font-medium">Tác dụng & Lưu ý</th>
-                <th className="pb-2.5 text-right font-medium">Hành động</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800/60 text-xs text-slate-300">
+      {view === 'services' && (
+        <Section
+          title="Windows Service"
+          note="Chỉ gồm 7 service không cần thiết khi chơi game, luôn có bản lưu để bật lại."
+          actions={
+            <>
+              {!isElevated && <Badge tone="warn">Cần quyền Admin để dừng/bật</Badge>}
+              <Button onClick={onRefreshServices}>
+                <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                Làm mới
+              </Button>
+            </>
+          }
+        >
+          {safeServices.length === 0 ? (
+            <Empty>Chưa đọc được trạng thái service. Bấm Làm mới để thử lại.</Empty>
+          ) : (
+            <Table head={['Service', 'Tác dụng', 'Trạng thái', '']}>
               {safeServices.map((svc) => {
                 const isRunning = svc.status === 'running';
-                const missing = svc.status === 'not_installed';
                 return (
                   <tr key={svc.id}>
-                    <td className="py-3 pr-3">
-                      <p className="font-semibold text-white">{svc.displayName}</p>
-                      <div className="mt-0.5 flex items-center gap-1.5">
-                        <code className="font-mono text-[11px] text-slate-400">
-                          {svc.serviceName}
-                        </code>
-                        {svc.autoPauseRecommended && (
-                          <span className="rounded-full border border-blue-500/20 bg-blue-500/10 px-2 py-0.5 text-[10px] font-semibold text-blue-300">
-                            Auto-Pause
-                          </span>
-                        )}
-                      </div>
+                    <td>
+                      <p className="font-semibold">{svc.displayName}</p>
+                      <p className="text-mute">
+                        {svc.serviceName}
+                        {svc.autoPauseRecommended && ', tự dừng khi vào game'}
+                      </p>
                     </td>
-                    <td className="py-3 pr-3">
-                      <span
-                        className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
-                          isRunning
-                            ? 'border-emerald-500/20 bg-emerald-500/10 text-emerald-400'
-                            : missing
-                              ? 'border-slate-800 bg-slate-900 text-slate-500'
-                              : 'border-slate-700 bg-slate-800/70 text-slate-300'
-                        }`}
-                      >
-                        {isRunning
-                          ? 'Đang chạy'
-                          : svc.status === 'stopped'
-                            ? 'Đã dừng'
-                            : svc.status === 'pending'
-                              ? 'Đang chuyển'
-                              : missing
-                                ? 'Không có'
-                                : 'Chưa rõ'}
-                      </span>
+                    <td className="text-mute">{svc.description}</td>
+                    <td>
+                      <Badge tone={isRunning ? 'ok' : 'neutral'}>
+                        {SERVICE_STATUS[svc.status] ?? 'Chưa rõ'}
+                      </Badge>
                     </td>
-                    <td className="py-3 pr-3 text-slate-400">{svc.description}</td>
-                    <td className="py-3 text-right">
-                      <button
-                        type="button"
-                        disabled={missing}
+                    <td className="text-right">
+                      <Button
+                        size="sm"
+                        variant={isRunning ? 'secondary' : 'primary'}
+                        disabled={svc.status === 'not_installed'}
                         onClick={() => onToggleService(svc.id, !isRunning)}
-                        className={`inline-flex min-h-[36px] items-center rounded-lg px-3 py-1.5 text-xs font-semibold transition-all disabled:cursor-not-allowed disabled:opacity-40 ${
-                          isRunning
-                            ? 'border border-amber-500/30 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20'
-                            : 'bg-blue-600 text-white hover:bg-blue-500'
-                        }`}
+                        aria-label={`${isRunning ? 'Tạm dừng' : 'Bật lại'} ${svc.displayName}`}
                       >
                         {isRunning ? 'Tạm dừng' : 'Bật lại'}
-                      </button>
+                      </Button>
                     </td>
                   </tr>
                 );
               })}
-            </tbody>
-          </table>
-        </div>
+            </Table>
+          )}
+          <p className="mt-4 max-w-[80ch] text-[13px] text-mute">
+            Danh sách khóa cứng, không bao giờ chạm <Code>vgc</Code> (Vanguard), <Code>WinDefend</Code>,{' '}
+            <Code>Dhcp</Code>, Wi-Fi hay âm thanh Windows.
+          </p>
+        </Section>
+      )}
 
-        <p className="mt-4 text-xs leading-relaxed text-slate-400">
-          Tuyệt đối khóa cứng danh sách — không bao giờ chạm{' '}
-          <code className="rounded bg-slate-800 px-1 py-0.5 font-mono text-slate-200">vgc</code>{' '}
-          (Vanguard),{' '}
-          <code className="rounded bg-slate-800 px-1 py-0.5 font-mono text-slate-200">WinDefend</code>,{' '}
-          <code className="rounded bg-slate-800 px-1 py-0.5 font-mono text-slate-200">Dhcp</code>, Wi-Fi hay âm thanh Windows.
-        </p>
-      </section>
-
-      <section className="rounded-xl border border-slate-800/80 bg-slate-900/60 p-5 backdrop-blur-md">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <BatteryCharging className="h-5 w-5 text-blue-400" aria-hidden="true" />
-            <h2 className="text-lg font-semibold tracking-tight text-slate-100">Power Plan</h2>
-          </div>
-          <span className="rounded-full border border-slate-700 bg-slate-800/60 px-2.5 py-0.5 text-xs font-semibold text-slate-200">
-            Hiện tại: {formatPowerPlanLabel(activePowerPlan)}
-          </span>
-        </div>
-
-        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
-          {POWER_MODES.map((mode) => (
-            <button
-              key={mode.id}
-              type="button"
-              onClick={() => onSwitchPowerPlan(mode.id)}
-              className="flex min-h-[44px] flex-col items-start rounded-xl border border-slate-700/80 bg-slate-950/60 p-4 text-left transition-all duration-200 hover:border-blue-500/60 hover:bg-blue-600/10 active:scale-[0.98]"
-            >
-              <span className="text-sm font-semibold text-white">{mode.label}</span>
-              <span className="mt-1 text-xs text-slate-400">{mode.desc}</span>
-            </button>
-          ))}
-        </div>
-      </section>
-
-      <section className="rounded-xl border border-slate-800/80 bg-slate-900/60 p-5 backdrop-blur-md">
-        <div className="flex items-center gap-2">
-          <Eye className="h-5 w-5 text-indigo-400" aria-hidden="true" />
-          <h2 className="text-lg font-semibold tracking-tight text-slate-100">
-            Dry-Run Preview — Minh bạch 100% lệnh hệ thống
-          </h2>
-        </div>
-
-        <div className="mt-4 overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead>
-              <tr className="border-b border-slate-800/80 text-xs text-slate-400">
-                <th className="pb-2.5 font-medium">Nhóm</th>
-                <th className="pb-2.5 font-medium">Lệnh / Đích tác động</th>
-                <th className="pb-2.5 font-medium">Mô tả</th>
-                <th className="pb-2.5 font-medium">Quyền</th>
+      {view === 'commands' && (
+        <Section
+          title="Lệnh sẽ chạy"
+          note="Các lệnh và khóa Registry chính mà app tác động, để bạn xem trước khi bấm."
+        >
+          <Table head={['Nhóm', 'Lệnh hoặc nơi tác động', 'Mô tả', 'Quyền']}>
+            {previews.map((p, idx) => (
+              <tr key={`${p.category}-${idx}`}>
+                <td className="font-semibold">{p.category}</td>
+                <td className="font-mono text-xs break-words">{p.target}</td>
+                <td className="text-mute">{p.action}</td>
+                <td>
+                  <Badge tone={p.requiresAdmin ? 'warn' : 'neutral'}>
+                    {p.requiresAdmin ? 'Admin' : 'Thường'}
+                  </Badge>
+                </td>
               </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800/60">
-              {previews.map((p, idx) => (
-                <tr key={`${p.category}-${idx}`} className="text-slate-300">
-                  <td className="py-3 pr-3 font-medium text-white">{p.category}</td>
-                  <td className="py-3 pr-3 font-mono text-xs text-blue-300">{p.target}</td>
-                  <td className="py-3 pr-3 text-xs">{p.action}</td>
-                  <td className="py-3">
-                    {p.requiresAdmin ? (
-                      <span className="rounded-full border border-amber-500/20 bg-amber-500/10 px-2.5 py-0.5 text-xs font-semibold text-amber-400">
-                        Admin
-                      </span>
-                    ) : (
-                      <span className="rounded-full border border-emerald-500/20 bg-emerald-500/10 px-2.5 py-0.5 text-xs font-semibold text-emerald-400">
-                        User
-                      </span>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
+            ))}
+          </Table>
+        </Section>
+      )}
     </div>
   );
 }

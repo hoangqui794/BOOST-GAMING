@@ -1,4 +1,5 @@
-import { Lock, RotateCcw, ShieldCheck } from 'lucide-react';
+import { Check, RotateCcw } from 'lucide-react';
+import { Button, Code, Empty, PageHeader, Section, Table } from '../components/ui';
 import { formatUnixTime } from '../lib/format';
 import type { RollbackEntry } from '../types';
 
@@ -19,103 +20,62 @@ const SECURITY_PILLARS = [
 
 export function SecurityPage({ snapshots, whitelist, onRestoreAll }: SecurityPageProps) {
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-white">An toàn & Rollback</h1>
-          <p className="mt-1 text-sm text-slate-400">
-            Kiến trúc bảo mật phòng thủ nhiều lớp và lịch sử snapshot để hoàn tác về mặc định bất cứ lúc nào.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={onRestoreAll}
-          disabled={snapshots.length === 0}
-          className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white shadow-sm transition-all duration-200 hover:bg-blue-500 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
-        >
+    <div className="space-y-5">
+      <PageHeader
+        title="An toàn & hoàn tác"
+        note="Các thiết lập app đã đổi đều có bản gốc để trả lại bất cứ lúc nào."
+      >
+        <Button variant="primary" onClick={onRestoreAll} disabled={snapshots.length === 0}>
           <RotateCcw className="h-4 w-4" aria-hidden="true" />
           Hoàn tác tất cả ({snapshots.length})
-        </button>
-      </div>
+        </Button>
+      </PageHeader>
 
-      <section className="rounded-xl border border-slate-800/80 bg-slate-900/60 p-5 backdrop-blur-md">
-        <div className="flex items-center gap-2">
-          <Lock className="h-5 w-5 text-emerald-400" aria-hidden="true" />
-          <h2 className="text-lg font-semibold tracking-tight text-slate-100">
-            Kiến trúc chống tấn công (Defense-in-Depth)
-          </h2>
-        </div>
-        <ul className="mt-4 grid grid-cols-1 gap-2.5 md:grid-cols-2">
-          {SECURITY_PILLARS.map((item) => (
-            <li
-              key={item}
-              className="flex items-start gap-2.5 rounded-lg border border-slate-800/80 bg-slate-950/60 p-3 text-xs leading-relaxed text-slate-300"
-            >
-              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" />
-              <span>{item}</span>
+      <Section title="Thay đổi đang áp dụng">
+        {snapshots.length === 0 ? (
+          <Empty>Chưa có thay đổi nào, hệ thống đang ở trạng thái gốc.</Empty>
+        ) : (
+          <Table head={['Nhóm', 'Khóa', 'Giá trị gốc', 'Đã áp dụng', 'Thời gian']}>
+            {snapshots.map((s) => (
+              <tr key={s.id}>
+                <td className="font-semibold">{s.category}</td>
+                <td className="font-mono text-xs break-all">{s.tweakKey}</td>
+                <td className="font-mono text-xs break-all text-mute">{s.previousValue}</td>
+                <td className="font-mono text-xs break-all">{s.appliedValue}</td>
+                <td className="num whitespace-nowrap text-mute">{formatUnixTime(s.createdAtUnix)}</td>
+              </tr>
+            ))}
+          </Table>
+        )}
+      </Section>
+
+      <Section
+        title="Tiến trình được bảo vệ"
+        note={
+          <>
+            Danh sách khóa cứng trong <Code>whitelist.rs</Code>, giao diện không thể sửa hay bỏ qua.
+          </>
+        }
+      >
+        <ul className="grid grid-cols-[repeat(auto-fill,minmax(210px,1fr))] gap-x-6 gap-y-1.5 font-mono text-[13px]">
+          {whitelist.map((name) => (
+            <li key={name} className="break-all">
+              {name}
             </li>
           ))}
         </ul>
-      </section>
+      </Section>
 
-      <section className="rounded-xl border border-slate-800/80 bg-slate-900/60 p-5 backdrop-blur-md">
-        <h2 className="text-lg font-semibold tracking-tight text-slate-100">
-          Snapshot đang hoạt động (có thể khôi phục)
-        </h2>
-        {snapshots.length === 0 ? (
-          <p className="mt-4 rounded-xl border border-dashed border-slate-700/80 p-6 text-center text-sm text-slate-400">
-            Chưa có thay đổi nào đang áp dụng — hệ thống đang ở trạng thái gốc.
-          </p>
-        ) : (
-          <div className="mt-4 overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead>
-                <tr className="border-b border-slate-800/80 text-xs text-slate-400">
-                  <th className="pb-2.5 font-medium">Nhóm</th>
-                  <th className="pb-2.5 font-medium">Khóa</th>
-                  <th className="pb-2.5 font-medium">Giá trị gốc</th>
-                  <th className="pb-2.5 font-medium">Đã áp dụng</th>
-                  <th className="pb-2.5 font-medium">Thời gian</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/60 text-xs text-slate-300">
-                {snapshots.map((s) => (
-                  <tr key={s.id}>
-                    <td className="py-2.5 pr-3 font-medium text-white">{s.category}</td>
-                    <td className="py-2.5 pr-3 font-mono text-blue-300">{s.tweakKey}</td>
-                    <td className="py-2.5 pr-3 font-mono">{s.previousValue}</td>
-                    <td className="py-2.5 pr-3 font-mono text-emerald-300">{s.appliedValue}</td>
-                    <td className="py-2.5 text-slate-400">{formatUnixTime(s.createdAtUnix)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
-
-      <section className="rounded-xl border border-slate-800/80 bg-slate-900/60 p-5 backdrop-blur-md">
-        <h2 className="text-lg font-semibold tracking-tight text-slate-100">
-          Danh sách process bất biến (Compile-Time Protected Blacklist)
-        </h2>
-        <p className="mt-1 text-xs text-slate-400">
-          Các tiến trình dưới đây được khóa cứng trong mã nguồn Rust (
-          <code className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-slate-200">
-            whitelist.rs
-          </code>
-          ) — frontend không thể sửa đổi hoặc bỏ qua.
-        </p>
-        <div className="mt-4 flex flex-wrap gap-2">
-          {whitelist.map((name) => (
-            <span
-              key={name}
-              className="rounded-full border border-slate-700 bg-slate-950/70 px-3 py-1 font-mono text-xs text-slate-200"
-            >
-              {name}
-            </span>
+      <Section title="Các lớp bảo vệ trong app">
+        <ul className="grid gap-x-8 gap-y-3 min-[860px]:grid-cols-2">
+          {SECURITY_PILLARS.map((item) => (
+            <li key={item} className="flex items-start gap-2.5 text-[13px]">
+              <Check className="mt-0.5 h-4 w-4 shrink-0 text-ok" aria-hidden="true" />
+              <span className="min-w-0">{item}</span>
+            </li>
           ))}
-        </div>
-      </section>
+        </ul>
+      </Section>
     </div>
   );
 }

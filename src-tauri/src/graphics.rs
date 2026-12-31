@@ -113,7 +113,46 @@ fn infer_gpu_vendor(name: &str) -> &'static str {
     }
 }
 
-/// Locates known League/TFT `game.cfg` strictly inside standard Riot install roots.
+/// Reads installed Riot game directories from `%PROGRAMDATA%\Riot Games\RiotClientInstalls.json`.
+fn read_riot_install_dirs() -> Vec<PathBuf> {
+    let program_data = std::env::var_os("PROGRAMDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
+    let installs_path = program_data
+        .join("Riot Games")
+        .join("RiotClientInstalls.json");
+    if !installs_path.is_file() || is_symlink(&installs_path) {
+        return Vec::new();
+    }
+    let Ok(raw) = fs::read_to_string(&installs_path) else {
+        return Vec::new();
+    };
+    let Ok(json) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return Vec::new();
+    };
+    let Some(map) = json.get("associated_client").and_then(|v| v.as_object()) else {
+        return Vec::new();
+    };
+    map.keys()
+        .map(PathBuf::from)
+        .filter(|p| p.is_dir() && !is_symlink(p))
+        .collect()
+}
+
+/// Locates standalone PC TFT `GameUserSettings.ini` under `%LOCALAPPDATA%\TFT\Saved\Config`.
+pub fn find_tft_config() -> Option<PathBuf> {
+    let local_app_data = std::env::var_os("LOCALAPPDATA")?;
+    let base = PathBuf::from(local_app_data)
+        .join("TFT")
+        .join("Saved")
+        .join("Config");
+    ["WindowsClient", "Windows"]
+        .iter()
+        .map(|sub| base.join(sub).join("GameUserSettings.ini"))
+        .find(|p| p.is_file() && !is_symlink(p))
+}
+
+/// Locates known League `game.cfg` strictly inside standard Riot install roots.
 pub fn find_league_config() -> Option<PathBuf> {
     let candidates = [
         r"C:\Riot Games\League of Legends\Config\game.cfg",
@@ -162,15 +201,33 @@ fn is_symlink(path: &Path) -> bool {
         .unwrap_or(true)
 }
 
-/// Locates known Riot game executables strictly inside standard install roots (`C:`, `D:`, `E:`).
+/// Locates Riot game executables via `RiotClientInstalls.json` first, then standard `C/D/E:` paths.
 pub fn find_game_exe(game: GameId) -> Option<PathBuf> {
+    let rel = match game {
+        GameId::Valorant => r"ShooterGame\Binaries\Win64\VALORANT-Win64-Shipping.exe",
+        GameId::TeamfightTactics => r"TFT\Binaries\Win64\TFTClient-Win64-Shipping.exe",
+        GameId::LeagueOfLegends => r"Game\League of Legends.exe",
+    };
+
+    for dir in read_riot_install_dirs() {
+        let candidate = dir.join(rel);
+        if candidate.is_file() && !is_symlink(&candidate) {
+            return Some(candidate);
+        }
+    }
+
     let candidates: &[&str] = match game {
         GameId::Valorant => &[
             r"C:\Riot Games\VALORANT\live\ShooterGame\Binaries\Win64\VALORANT-Win64-Shipping.exe",
             r"D:\Riot Games\VALORANT\live\ShooterGame\Binaries\Win64\VALORANT-Win64-Shipping.exe",
             r"E:\Riot Games\VALORANT\live\ShooterGame\Binaries\Win64\VALORANT-Win64-Shipping.exe",
         ],
-        GameId::LeagueOfLegends | GameId::TeamfightTactics => &[
+        GameId::TeamfightTactics => &[
+            r"C:\Riot Games\Teamfight Tactics\Live\TFT\Binaries\Win64\TFTClient-Win64-Shipping.exe",
+            r"D:\Riot Games\Teamfight Tactics\Live\TFT\Binaries\Win64\TFTClient-Win64-Shipping.exe",
+            r"E:\Riot Games\Teamfight Tactics\Live\TFT\Binaries\Win64\TFTClient-Win64-Shipping.exe",
+        ],
+        GameId::LeagueOfLegends => &[
             r"C:\Riot Games\League of Legends\Game\League of Legends.exe",
             r"D:\Riot Games\League of Legends\Game\League of Legends.exe",
             r"E:\Riot Games\League of Legends\Game\League of Legends.exe",
@@ -241,6 +298,7 @@ pub fn restore_gpu_preference_raw(_exe_key: &str, _prev_value: &str) -> AppResul
 pub fn get_graphics_overview() -> GraphicsOverview {
     let val_exe = find_game_exe(GameId::Valorant);
     let lol_exe = find_game_exe(GameId::LeagueOfLegends);
+    let tft_exe = find_game_exe(GameId::TeamfightTactics);
     GraphicsOverview {
         gpus: detect_gpus(),
         game_mode_enabled: read_game_mode_enabled(),
@@ -248,10 +306,13 @@ pub fn get_graphics_overview() -> GraphicsOverview {
         transparency_enabled: read_transparency_enabled(),
         valorant_config_found: !find_valorant_configs().is_empty(),
         league_config_found: find_league_config().is_some(),
+        tft_config_found: find_tft_config().is_some(),
         valorant_exe_found: val_exe.is_some(),
         league_exe_found: lol_exe.is_some(),
+        tft_exe_found: tft_exe.is_some(),
         valorant_gpu_high_perf: read_gpu_high_perf_status(val_exe.as_deref()),
         league_gpu_high_perf: read_gpu_high_perf_status(lol_exe.as_deref()),
+        tft_gpu_high_perf: read_gpu_high_perf_status(tft_exe.as_deref()),
     }
 }
 
@@ -263,7 +324,7 @@ pub fn preset_ini_updates(
 ) -> (&'static str, BTreeMap<&'static str, &'static str>) {
     let mut map = BTreeMap::new();
     match game {
-        GameId::LeagueOfLegends | GameId::TeamfightTactics => {
+        GameId::LeagueOfLegends => {
             match preset {
                 GraphicsPreset::CompetitiveFps => {
                     map.insert("ShadowQuality", "0");
@@ -291,6 +352,47 @@ pub fn preset_ini_updates(
                 }
             }
             ("Performance", map)
+        }
+        GameId::TeamfightTactics => {
+            match preset {
+                GraphicsPreset::CompetitiveFps => {
+                    map.insert("sg.ViewDistanceQuality", "0");
+                    map.insert("sg.AntiAliasingQuality", "0");
+                    map.insert("sg.ShadowQuality", "0");
+                    map.insert("sg.GlobalIlluminationQuality", "0");
+                    map.insert("sg.ReflectionQuality", "0");
+                    map.insert("sg.PostProcessQuality", "0");
+                    map.insert("sg.TextureQuality", "1");
+                    map.insert("sg.EffectsQuality", "0");
+                    map.insert("sg.FoliageQuality", "0");
+                    map.insert("sg.ShadingQuality", "0");
+                }
+                GraphicsPreset::Balanced => {
+                    map.insert("sg.ViewDistanceQuality", "1");
+                    map.insert("sg.AntiAliasingQuality", "1");
+                    map.insert("sg.ShadowQuality", "1");
+                    map.insert("sg.GlobalIlluminationQuality", "1");
+                    map.insert("sg.ReflectionQuality", "1");
+                    map.insert("sg.PostProcessQuality", "1");
+                    map.insert("sg.TextureQuality", "2");
+                    map.insert("sg.EffectsQuality", "1");
+                    map.insert("sg.FoliageQuality", "1");
+                    map.insert("sg.ShadingQuality", "1");
+                }
+                GraphicsPreset::Quality => {
+                    map.insert("sg.ViewDistanceQuality", "3");
+                    map.insert("sg.AntiAliasingQuality", "2");
+                    map.insert("sg.ShadowQuality", "2");
+                    map.insert("sg.GlobalIlluminationQuality", "2");
+                    map.insert("sg.ReflectionQuality", "2");
+                    map.insert("sg.PostProcessQuality", "2");
+                    map.insert("sg.TextureQuality", "3");
+                    map.insert("sg.EffectsQuality", "2");
+                    map.insert("sg.FoliageQuality", "2");
+                    map.insert("sg.ShadingQuality", "2");
+                }
+            }
+            ("ScalabilityGroups", map)
         }
         GameId::Valorant => {
             match preset {
@@ -408,9 +510,8 @@ pub fn apply_graphics_preset(
 ) -> AppResult<ActionResult> {
     let targets: Vec<PathBuf> = match game {
         GameId::Valorant => find_valorant_configs(),
-        GameId::LeagueOfLegends | GameId::TeamfightTactics => {
-            find_league_config().into_iter().collect()
-        }
+        GameId::TeamfightTactics => find_tft_config().into_iter().collect(),
+        GameId::LeagueOfLegends => find_league_config().into_iter().collect(),
     };
 
     if targets.is_empty() {
@@ -476,6 +577,7 @@ pub fn set_high_perf_gpu_preference(
         .unwrap_or("")
         .to_ascii_lowercase();
     if file_name != GameId::Valorant.process_name().to_ascii_lowercase()
+        && file_name != GameId::TeamfightTactics.process_name().to_ascii_lowercase()
         && file_name != GameId::LeagueOfLegends.process_name().to_ascii_lowercase()
     {
         return Err(AppError::PolicyBlocked(
@@ -530,5 +632,18 @@ mod tests {
         assert_eq!(infer_gpu_vendor("NVIDIA GeForce RTX 4060"), "NVIDIA");
         assert_eq!(infer_gpu_vendor("AMD Radeon RX 7600"), "AMD");
         assert_eq!(infer_gpu_vendor("Intel(R) Iris(R) Xe Graphics"), "Intel");
+    }
+
+    #[test]
+    fn patches_standalone_tft_scalability_without_touching_tft_settings() {
+        let sample = "[/Script/TFTSettings.TFTUserSettings]\r\nFrameRateLimit=60.000000\r\n\r\n[ScalabilityGroups]\r\nsg.ShadowQuality=2\r\nsg.EffectsQuality=2\r\n";
+        let (section, updates) =
+            preset_ini_updates(GameId::TeamfightTactics, GraphicsPreset::CompetitiveFps);
+        let patched = patch_ini_section(sample, section, &updates);
+        assert!(patched.contains("FrameRateLimit=60.000000"));
+        assert!(patched.contains("sg.ShadowQuality=0"));
+        assert!(patched.contains("sg.EffectsQuality=0"));
+        assert!(patched.contains("sg.GlobalIlluminationQuality=0"));
+        assert!(patched.contains("sg.TextureQuality=1"));
     }
 }

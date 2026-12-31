@@ -11,6 +11,8 @@ pub const PROTECTED_PROCESSES: &[&str] = &[
     "riotclientux.exe",
     "valorant.exe",
     "valorant-win64-shipping.exe",
+    "tftclient.exe",
+    "tftclient-win64-shipping.exe",
     "league of legends.exe",
     "leagueclient.exe",
     "leagueclientux.exe",
@@ -83,6 +85,8 @@ mod tests {
         assert!(is_protected_process("vgc.exe"));
         assert!(is_protected_process("VGC.EXE"));
         assert!(is_protected_process("VALORANT-Win64-Shipping.exe"));
+        assert!(is_protected_process("TFTClient-Win64-Shipping.exe"));
+        assert!(is_protected_process("TFTClient.exe"));
         assert!(is_protected_process("League of Legends.exe"));
         assert!(is_protected_process("RiotClientServices.exe"));
         assert!(is_protected_process("csrss.exe"));

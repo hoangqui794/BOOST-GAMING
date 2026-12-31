@@ -1,20 +1,21 @@
 import { useState } from 'react';
+import { RefreshCw, RotateCcw, Sparkles } from 'lucide-react';
 import {
-  AlertTriangle,
-  Cpu,
-  Gamepad2,
-  MemoryStick,
-  RefreshCw,
-  RotateCcw,
-  ShieldAlert,
-  Sparkles,
-  X,
-} from 'lucide-react';
+  Badge,
+  Button,
+  Empty,
+  LineChart,
+  Notice,
+  PageHeader,
+  Section,
+  Table,
+} from '../components/ui';
 import { formatMbToGb, formatPowerPlanLabel } from '../lib/format';
-import type { SystemMetrics } from '../types';
+import { HISTORY_SLOTS, type MetricSample, type SystemMetrics } from '../types';
 
 interface OverviewPageProps {
   metrics: SystemMetrics | null;
+  history: MetricSample[];
   loading: boolean;
   trimming: boolean;
   snapshotCount: number;
@@ -26,12 +27,116 @@ interface OverviewPageProps {
 
 const RIOT_TITLES = [
   { id: 'valorant', name: 'Valorant', proc: 'VALORANT-Win64-Shipping.exe' },
+  { id: 'teamfight_tactics', name: 'Đấu Trường Chân Lý (TFT)', proc: 'TFTClient-Win64-Shipping.exe' },
   { id: 'league_of_legends', name: 'Liên Minh Huyền Thoại', proc: 'League of Legends.exe' },
-  { id: 'teamfight_tactics', name: 'Đấu Trường Chân Lý (TFT)', proc: 'League of Legends.exe' },
 ] as const;
+
+const CPU_COLOR = '#d4d4d8';
+const RAM_COLOR = 'var(--color-brand-hover)';
+
+function usageText(percent: number): string {
+  if (percent >= 85) return 'text-bad';
+  if (percent >= 75) return 'text-warn';
+  return 'text-ink';
+}
+
+/** The whole of physical RAM as one bar: in use, reclaimable cache, free, and the auto-clean mark. */
+function MemoryMap({ metrics }: { metrics: SystemMetrics }) {
+  const mem = metrics.memoryBreakdown;
+  const settings = metrics.automation.settings;
+  const total = Math.max(1, mem.physicalTotalMb);
+  const cache = Math.min(mem.standbyCacheMb, mem.physicalAvailableMb);
+  const free = Math.max(0, mem.physicalAvailableMb - cache);
+  // Mirrors automation.rs: in a match, smart cooldown never cleans below 80%.
+  const threshold =
+    settings.inGameSmartCooldown && metrics.activeGames.length > 0
+      ? Math.max(80, settings.ramThresholdPercent)
+      : settings.ramThresholdPercent;
+
+  const parts = [
+    { label: 'Đang dùng', mb: mem.physicalUsedMb, color: 'bg-brand' },
+    { label: 'Cache, Windows tự nhường khi game cần', mb: cache, color: 'bg-[#8a9cd6]' },
+    { label: 'Trống', mb: free, color: 'bg-line' },
+  ];
+
+  return (
+    <div>
+      <div className="relative pt-6">
+        {settings.autoRamCleanEnabled && (
+          <div
+            className="absolute top-0 bottom-0 z-10 border-l-2 border-ink"
+            style={{ left: `${threshold}%` }}
+          >
+            <span className="absolute top-0 right-2 text-xs leading-none whitespace-nowrap text-ink">
+              Tự dọn từ {threshold}%
+            </span>
+          </div>
+        )}
+        <div className="flex h-11 gap-0.5 overflow-hidden rounded-md">
+          {parts.map((p) => (
+            <div
+              key={p.label}
+              className={`${p.color} transition-[width] duration-300`}
+              style={{ width: `${(p.mb / total) * 100}%` }}
+            />
+          ))}
+        </div>
+      </div>
+      <ul className="mt-3 flex flex-wrap gap-x-6 gap-y-1.5 text-[13px]">
+        {parts.map((p) => (
+          <li key={p.label} className="flex items-baseline gap-2">
+            <span className={`h-3 w-3 self-center rounded-sm ${p.color}`} aria-hidden="true" />
+            <span className="text-mute">{p.label}</span>
+            <span className="num">{formatMbToGb(p.mb)}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function CommitBar({ metrics }: { metrics: SystemMetrics }) {
+  const mem = metrics.memoryBreakdown;
+  const pct = mem.commitUsagePercent;
+  const high = pct >= 85;
+
+  return (
+    <div className="mt-5 border-t border-line pt-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <p>
+          <span className="font-semibold">Bộ nhớ ảo (Commit)</span>{' '}
+          <span className="text-mute">còn trống {formatMbToGb(mem.commitAvailableMb)}</span>
+        </p>
+        <p className="num">
+          <span className={`mr-3 ${usageText(pct)}`}>{pct.toFixed(1)}%</span>
+          <span className="text-mute">
+            {formatMbToGb(mem.commitTotalMb)} / {formatMbToGb(mem.commitLimitMb)}
+          </span>
+        </p>
+      </div>
+      <div className="mt-2 h-2 overflow-hidden rounded-full bg-line">
+        <div
+          className={`h-full transition-[width] duration-300 ${
+            high ? 'bg-bad' : pct >= 75 ? 'bg-warn' : 'bg-brand'
+          }`}
+          style={{ width: `${Math.min(100, pct)}%` }}
+        />
+      </div>
+      {high && (
+        <div className="mt-3">
+          <Notice tone="bad">
+            Commit gần chạm trần, game dễ giật hoặc crash dù RAM vật lý chưa đầy. Hãy đóng bớt app
+            nặng trong danh sách bên dưới.
+          </Notice>
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function OverviewPage({
   metrics,
+  history,
   loading,
   trimming,
   snapshotCount,
@@ -41,412 +146,246 @@ export function OverviewPage({
   onRestoreAll,
 }: OverviewPageProps) {
   const [confirmingApp, setConfirmingApp] = useState<string | null>(null);
-  const ramHigh = (metrics?.memoryUsagePercent ?? 0) >= 75;
   const auto = metrics?.automation;
+  const hogs = metrics?.backgroundHogs ?? [];
+  const biggestHog = Math.max(1, ...hogs.map((h) => h.memoryMb));
+
+  const facts = [
+    {
+      label: 'Nguồn điện',
+      value: metrics ? formatPowerPlanLabel(metrics.activePowerPlan) : '—',
+    },
+    {
+      label: 'Auto-Boost',
+      value: !auto
+        ? '—'
+        : auto.autoBoostActive
+          ? `Đang bật cho ${auto.activeBoostGame ?? 'game'}`
+          : auto.settings.autoBoostEnabled
+            ? 'Sẵn sàng, chờ vào game'
+            : 'Đang tắt',
+    },
+    {
+      label: 'Quyền chạy',
+      value: !metrics ? '—' : metrics.isElevated ? 'Administrator' : 'Người dùng thường',
+      note: !metrics
+        ? undefined
+        : metrics.isElevated
+          ? 'Đủ quyền đổi DNS, QoS và TCP'
+          : 'Đổi DNS, QoS, TCP cần quyền Admin',
+    },
+    {
+      label: 'Lần dọn RAM gần nhất',
+      value:
+        !auto || auto.lastRamCleanUnix === null
+          ? 'Chưa dọn lần nào'
+          : `Giải phóng ~${auto.lastRamFreedMb} MB`,
+      note: auto ? `Đã tự dọn ${auto.totalAutoRamCleans} lần` : undefined,
+    },
+  ];
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-white">Tổng quan hệ thống</h1>
-          <p className="mt-1 text-sm text-slate-400">
-            Theo dõi tài nguyên thời gian thực, dọn RAM tự động/thủ công và quản lý app nền gom nhóm.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={onTrimRam}
-            disabled={trimming}
-            aria-label="Dọn bộ nhớ RAM ngay"
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white shadow-sm transition-all duration-200 hover:bg-emerald-500 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            <Sparkles className={`h-4 w-4 ${trimming ? 'animate-spin' : ''}`} aria-hidden="true" />
-            {trimming ? 'Đang dọn RAM...' : 'Dọn RAM ngay'}
-          </button>
-          <button
-            type="button"
-            onClick={onRefresh}
-            aria-label="Làm mới thông số hệ thống"
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-slate-700 bg-transparent px-4 py-2 text-sm font-medium text-slate-200 transition-all duration-200 hover:bg-slate-800/60"
-          >
-            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
-            Làm mới
-          </button>
-          <button
-            type="button"
-            onClick={onRestoreAll}
-            disabled={snapshotCount === 0}
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white shadow-sm transition-all duration-200 hover:bg-blue-500 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <RotateCcw className="h-4 w-4" aria-hidden="true" />
-            Khôi phục ({snapshotCount})
-          </button>
-        </div>
-      </div>
-
-      {auto && (
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span
-            className={`rounded-full border px-2.5 py-1 font-semibold ${
-              auto.settings.autoRamCleanEnabled
-                ? 'border-emerald-500/20 bg-emerald-500/10 text-emerald-400'
-                : 'border-slate-700 bg-slate-800/60 text-slate-400'
-            }`}
-          >
-            Auto-RAM {auto.settings.autoRamCleanEnabled ? `≥${auto.settings.ramThresholdPercent}%` : 'Tắt'}
-          </span>
-          <span
-            className={`rounded-full border px-2.5 py-1 font-semibold ${
-              auto.autoBoostActive
-                ? 'border-blue-500/30 bg-blue-500/15 text-blue-300'
-                : auto.settings.autoBoostEnabled
-                  ? 'border-emerald-500/20 bg-emerald-500/10 text-emerald-400'
-                  : 'border-slate-700 bg-slate-800/60 text-slate-400'
-            }`}
-          >
-            {auto.autoBoostActive
-              ? `Auto-Boost đang bật (${auto.activeBoostGame ?? 'Game'})`
-              : auto.settings.autoBoostEnabled
-                ? 'Auto-Boost sẵn sàng'
-                : 'Auto-Boost tắt'}
-          </span>
-          {auto.lastRamCleanUnix !== null && (
-            <span className="rounded-full border border-slate-700 bg-slate-900/80 px-2.5 py-1 text-slate-300">
-              Lần dọn gần nhất: giải phóng ~{auto.lastRamFreedMb} MB (Auto: {auto.totalAutoRamCleans})
-            </span>
-          )}
-        </div>
-      )}
+    <div className="space-y-5">
+      <PageHeader title="Tổng quan" note="Tình trạng máy lúc này, cập nhật mỗi 5 giây.">
+        <Button onClick={onRefresh} aria-label="Làm mới thông số hệ thống">
+          <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+          Làm mới
+        </Button>
+        <Button onClick={onRestoreAll} disabled={snapshotCount === 0}>
+          <RotateCcw className="h-4 w-4" aria-hidden="true" />
+          Khôi phục ({snapshotCount})
+        </Button>
+      </PageHeader>
 
       {!metrics && loading ? (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          {[1, 2, 3, 4].map((i) => (
-            <div
-              key={i}
-              className="h-28 animate-pulse rounded-xl border border-slate-800/80 bg-slate-900/60"
-            />
-          ))}
-        </div>
+        <div className="h-[380px] animate-pulse rounded-lg bg-panel" />
       ) : (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <div className="rounded-xl border border-slate-800/80 bg-slate-900/60 p-5 backdrop-blur-md transition-all duration-200 hover:border-slate-700">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-400">CPU hiện tại</span>
-              <Cpu className="h-4 w-4 text-blue-400" aria-hidden="true" />
-            </div>
-            <p className="mt-3 text-3xl font-extrabold tracking-tight text-white">
-              {metrics ? `${metrics.cpuUsagePercent.toFixed(1)}%` : '—'}
-            </p>
-            <p className="mt-1 text-xs text-slate-400">
-              Power Plan: {formatPowerPlanLabel(metrics?.activePowerPlan ?? null)}
-            </p>
-          </div>
-
-          <div
-            className={`rounded-xl border p-5 backdrop-blur-md transition-all duration-200 ${
-              ramHigh
-                ? 'border-amber-500/40 bg-amber-500/5 hover:border-amber-400/60'
-                : 'border-slate-800/80 bg-slate-900/60 hover:border-slate-700'
-            }`}
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-400">Bộ nhớ RAM</span>
-              <MemoryStick
-                className={`h-4 w-4 ${ramHigh ? 'text-amber-400' : 'text-emerald-400'}`}
-                aria-hidden="true"
-              />
-            </div>
-            <p
-              className={`mt-3 text-3xl font-extrabold tracking-tight ${
-                ramHigh ? 'text-amber-300' : 'text-white'
-              }`}
-            >
-              {metrics ? `${metrics.memoryUsagePercent.toFixed(0)}%` : '—'}
-            </p>
-            <p className="mt-1 text-xs text-slate-400">
-              {metrics
-                ? `${formatMbToGb(metrics.usedMemoryMb)} / ${formatMbToGb(metrics.totalMemoryMb)}`
-                : 'Đang tải...'}
-            </p>
-          </div>
-
-          <div className="rounded-xl border border-slate-800/80 bg-slate-900/60 p-5 backdrop-blur-md transition-all duration-200 hover:border-slate-700">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-400">Game Riot đang chạy</span>
-              <Gamepad2 className="h-4 w-4 text-indigo-400" aria-hidden="true" />
-            </div>
-            <p className="mt-3 text-3xl font-extrabold tracking-tight text-white">
-              {metrics ? metrics.activeGames.length : 0}
-            </p>
-            <p className="mt-1 text-xs text-slate-400">
-              {metrics?.activeGames.length
-                ? metrics.activeGames.map((g) => g.name).join(', ')
-                : 'Chưa có trận nào đang mở'}
-            </p>
-          </div>
-
-          <div className="rounded-xl border border-slate-800/80 bg-slate-900/60 p-5 backdrop-blur-md transition-all duration-200 hover:border-slate-700">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-400">Quyền thực thi</span>
-              <ShieldAlert className="h-4 w-4 text-amber-400" aria-hidden="true" />
-            </div>
-            <p className="mt-3 text-xl font-bold tracking-tight text-white">
-              {metrics?.isElevated ? 'Administrator' : 'Standard User'}
-            </p>
-            <p className="mt-1 text-xs text-slate-400">
-              {metrics?.isElevated
-                ? 'Đủ quyền DNS, QoS DSCP & TCP Low-Latency'
-                : 'Dọn RAM / Power Plan chạy bình thường'}
-            </p>
-          </div>
-        </div>
-      )}
-
-      {metrics && metrics.memoryBreakdown.physicalTotalMb > 0 && (
-        <section className="rounded-xl border border-slate-800/80 bg-slate-900/60 p-5 backdrop-blur-md">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+        <section aria-label="Bộ nhớ và CPU" className="rounded-lg bg-panel p-5">
+          <div className="grid gap-x-10 gap-y-5 min-[860px]:grid-cols-[auto_minmax(0,1fr)]">
             <div>
-              <h2 className="text-lg font-semibold tracking-tight text-slate-100">
-                Chi tiết Bộ nhớ (RAM vật lý · Virtual/Commit · Standby Cache)
-              </h2>
-              <p className="text-xs text-slate-400">
-                Theo dõi trực tiếp như Mem Reduct nhưng gọn hơn — phát hiện sớm khi Commit Memory sắp đầy dù RAM vật lý còn dư.
+              <p className="font-semibold">RAM đang dùng</p>
+              <p
+                className={`num text-[88px] leading-[0.95] font-bold ${usageText(metrics?.memoryUsagePercent ?? 0)}`}
+              >
+                {metrics ? metrics.memoryUsagePercent.toFixed(0) : '—'}
+                <span className="text-4xl">%</span>
               </p>
-            </div>
-            {metrics.memoryBreakdown.commitUsagePercent >= 85 && (
-              <span className="inline-flex items-center gap-1 rounded-full border border-rose-500/30 bg-rose-500/10 px-2.5 py-0.5 text-xs font-semibold text-rose-400">
-                <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-                Commit cao ({metrics.memoryBreakdown.commitUsagePercent.toFixed(0)}%)
-              </span>
-            )}
-          </div>
-
-          <div className="mt-4 space-y-4">
-            <div>
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="font-semibold text-white">RAM vật lý (Physical)</span>
-                <span className="text-slate-300">
-                  {formatMbToGb(metrics.memoryBreakdown.physicalUsedMb)} /{' '}
-                  {formatMbToGb(metrics.memoryBreakdown.physicalTotalMb)} · Còn trống{' '}
-                  <strong className="text-emerald-400">
-                    {formatMbToGb(metrics.memoryBreakdown.physicalAvailableMb)}
-                  </strong>{' '}
-                  ({metrics.memoryBreakdown.physicalUsagePercent.toFixed(1)}%)
-                </span>
-              </div>
-              <div className="mt-1.5 h-2.5 w-full overflow-hidden rounded-full bg-slate-800">
-                <div
-                  className={`h-full rounded-full transition-all duration-300 ${
-                    metrics.memoryBreakdown.physicalUsagePercent >= 85
-                      ? 'bg-rose-500'
-                      : metrics.memoryBreakdown.physicalUsagePercent >= 75
-                        ? 'bg-amber-500'
-                        : 'bg-emerald-500'
-                  }`}
-                  style={{ width: `${Math.min(100, metrics.memoryBreakdown.physicalUsagePercent)}%` }}
+              <p className="text-mute">
+                {metrics
+                  ? `${formatMbToGb(metrics.usedMemoryMb)} trên ${formatMbToGb(metrics.totalMemoryMb)}`
+                  : 'Chưa đọc được số liệu'}
+              </p>
+              <Button
+                variant="primary"
+                size="lg"
+                onClick={onTrimRam}
+                disabled={trimming}
+                className="mt-4 w-full"
+              >
+                <Sparkles
+                  className={`h-5 w-5 ${trimming ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
                 />
-              </div>
+                {trimming ? 'Đang dọn RAM...' : 'Dọn RAM ngay'}
+              </Button>
             </div>
 
-            <div>
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="font-semibold text-white">Bộ nhớ ảo / Commit (Virtual)</span>
-                <span className="text-slate-300">
-                  {formatMbToGb(metrics.memoryBreakdown.commitTotalMb)} /{' '}
-                  {formatMbToGb(metrics.memoryBreakdown.commitLimitMb)} · Còn trống{' '}
-                  <strong
-                    className={
-                      metrics.memoryBreakdown.commitUsagePercent >= 85
-                        ? 'text-rose-400'
-                        : 'text-blue-300'
-                    }
-                  >
-                    {formatMbToGb(metrics.memoryBreakdown.commitAvailableMb)}
-                  </strong>{' '}
-                  ({metrics.memoryBreakdown.commitUsagePercent.toFixed(1)}%)
-                </span>
-              </div>
-              <div className="mt-1.5 h-2.5 w-full overflow-hidden rounded-full bg-slate-800">
-                <div
-                  className={`h-full rounded-full transition-all duration-300 ${
-                    metrics.memoryBreakdown.commitUsagePercent >= 85
-                      ? 'bg-rose-500'
-                      : metrics.memoryBreakdown.commitUsagePercent >= 75
-                        ? 'bg-amber-500'
-                        : 'bg-blue-500'
-                  }`}
-                  style={{ width: `${Math.min(100, metrics.memoryBreakdown.commitUsagePercent)}%` }}
-                />
-              </div>
-              {metrics.memoryBreakdown.commitUsagePercent >= 85 && (
-                <p className="mt-2 rounded-lg border border-rose-500/20 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
-                  Commit đang gần chạm trần ({metrics.memoryBreakdown.commitUsagePercent.toFixed(1)}%). Điều này dễ gây giật/crash game dù RAM vật lý chưa đầy — hãy đóng bớt app đa tiến trình nặng bên dưới (như Chrome/headless browser/Zalo).
+            <div className="flex min-w-0 flex-col">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-5 gap-y-1">
+                <p className="text-[13px] text-mute">Các lần đo gần nhất</p>
+                <p className="flex gap-5">
+                  <span>
+                    <span className="text-brand-soft">RAM</span>{' '}
+                    <span className="num font-semibold">
+                      {metrics ? `${metrics.memoryUsagePercent.toFixed(0)}%` : '—'}
+                    </span>
+                  </span>
+                  <span>
+                    <span style={{ color: CPU_COLOR }}>CPU</span>{' '}
+                    <span className="num font-semibold">
+                      {metrics ? `${metrics.cpuUsagePercent.toFixed(1)}%` : '—'}
+                    </span>
+                  </span>
                 </p>
-              )}
-            </div>
-
-            <div>
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="font-semibold text-white">Standby / System Cache</span>
-                <span className="text-slate-300">
-                  Đang giữ{' '}
-                  <strong className="text-indigo-300">
-                    {formatMbToGb(metrics.memoryBreakdown.standbyCacheMb)}
-                  </strong>{' '}
-                  (Windows tự nhường ngay khi game cần)
-                </span>
               </div>
-              <div className="mt-1.5 h-2.5 w-full overflow-hidden rounded-full bg-slate-800">
-                <div
-                  className="h-full rounded-full bg-indigo-500 transition-all duration-300"
-                  style={{
-                    width: `${Math.min(
-                      100,
-                      (metrics.memoryBreakdown.standbyCacheMb /
-                        Math.max(1, metrics.memoryBreakdown.physicalTotalMb)) *
-                        100,
-                    )}%`,
-                  }}
+              <div className="mt-2 flex min-h-36 flex-1 gap-3">
+                <LineChart
+                  className="h-full min-w-0 flex-1"
+                  label="Biểu đồ mức dùng RAM và CPU gần đây"
+                  max={100}
+                  slots={Math.min(HISTORY_SLOTS, Math.max(12, history.length))}
+                  series={[
+                    { values: history.map((h) => h.ram), color: RAM_COLOR, fill: true },
+                    { values: history.map((h) => h.cpu), color: CPU_COLOR },
+                  ]}
                 />
+                <div
+                  className="num -my-2 flex flex-col justify-between text-right text-xs text-mute"
+                  aria-hidden="true"
+                >
+                  <span>100%</span>
+                  <span>50%</span>
+                  <span>0%</span>
+                </div>
               </div>
             </div>
           </div>
+
+          {metrics && metrics.memoryBreakdown.physicalTotalMb > 0 && (
+            <div className="mt-5">
+              <MemoryMap metrics={metrics} />
+              <CommitBar metrics={metrics} />
+            </div>
+          )}
         </section>
       )}
 
-      <section className="rounded-xl border border-slate-800/80 bg-slate-900/60 p-5 backdrop-blur-md">
-        <h2 className="text-lg font-semibold tracking-tight text-slate-100">
-          Trạng thái 3 tựa game Riot được bảo vệ
-        </h2>
-        <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
+      <dl className="grid grid-cols-2 gap-x-6 gap-y-4 px-5 py-1 min-[1080px]:grid-cols-4">
+        {facts.map((f) => (
+          <div key={f.label} className="min-w-0">
+            <dt className="text-[13px] text-mute">{f.label}</dt>
+            <dd className="font-semibold">{f.value}</dd>
+            {f.note && <dd className="text-[13px] text-mute">{f.note}</dd>}
+          </div>
+        ))}
+      </dl>
+
+      <Section title="Game Riot">
+        <ul>
           {RIOT_TITLES.map((title) => {
             const running = metrics?.activeGames.find(
               (g) => g.processName.toLowerCase() === title.proc.toLowerCase(),
             );
             return (
-              <div
+              <li
                 key={title.id}
-                className="rounded-xl border border-slate-800/80 bg-slate-950/60 p-4 transition-all duration-200 hover:border-slate-700"
+                className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 border-t border-line py-2.5 first:border-t-0 first:pt-0 last:pb-0"
               >
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-sm font-semibold text-white">{title.name}</p>
-                  <span
-                    className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                      running
-                        ? 'border border-emerald-500/20 bg-emerald-500/10 text-emerald-400'
-                        : 'border border-slate-700 bg-slate-800/60 text-slate-300'
-                    }`}
-                  >
-                    {running ? 'Đang chạy' : 'Đã đóng'}
-                  </span>
+                <div className="min-w-0">
+                  <p className="font-semibold">{title.name}</p>
+                  <p className="font-mono text-xs text-mute">{title.proc}</p>
                 </div>
-                <p className="mt-1.5 truncate font-mono text-xs text-slate-400">{title.proc}</p>
-                {running && (
-                  <p className="mt-2 text-xs text-emerald-300">
-                    RAM: {formatMbToGb(running.memoryMb)} · CPU: {running.cpuPercent.toFixed(1)}%
-                  </p>
-                )}
-              </div>
+                <div className="flex items-center gap-4">
+                  {running && (
+                    <span className="num text-[13px]">
+                      RAM {formatMbToGb(running.memoryMb)}, CPU {running.cpuPercent.toFixed(1)}%
+                    </span>
+                  )}
+                  <Badge tone={running ? 'ok' : 'neutral'}>
+                    {running ? 'Đang chạy' : 'Chưa mở'}
+                  </Badge>
+                </div>
+              </li>
             );
           })}
-        </div>
-      </section>
+        </ul>
+      </Section>
 
-      <section className="rounded-xl border border-slate-800/80 bg-slate-900/60 p-5 backdrop-blur-md">
-        <h2 className="text-lg font-semibold tracking-tight text-slate-100">
-          App nền ngốn RAM (đã gom nhóm theo tên file — loại trừ Vanguard)
-        </h2>
-        <p className="mt-1 text-xs text-slate-400">
-          Các app đa tiến trình (Chrome, Zalo, Claude, headless browser) được cộng dồn RAM để thấy đúng app đang chiếm bộ nhớ.
-        </p>
+      <Section
+        title="App nền ngốn RAM"
+        note="App có nhiều tiến trình như Chrome hay Zalo được cộng dồn thành một dòng. Tiến trình Vanguard không bao giờ nằm trong danh sách này."
+      >
         {!metrics && loading ? (
-          <div className="mt-4 space-y-2">
-            {[1, 2, 3].map((i) => (
-              <div key={i} className="h-10 animate-pulse rounded-lg bg-slate-800/60" />
-            ))}
-          </div>
-        ) : !metrics || metrics.backgroundHogs.length === 0 ? (
-          <p className="mt-4 rounded-xl border border-dashed border-slate-700/80 p-6 text-center text-sm text-slate-400">
-            Hệ thống gọn nhẹ — chưa phát hiện nhóm app nền nào vượt ngưỡng 150 MB RAM.
-          </p>
+          <div className="h-32 animate-pulse rounded-md bg-raised" />
+        ) : hogs.length === 0 ? (
+          <Empty>Máy đang gọn nhẹ, chưa có app nền nào vượt 150 MB RAM.</Empty>
         ) : (
-          <div className="mt-4 overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead>
-                <tr className="border-b border-slate-800/80 text-xs text-slate-400">
-                  <th className="pb-2.5 font-medium">Ứng dụng</th>
-                  <th className="pb-2.5 font-medium">Số tiến trình</th>
-                  <th className="pb-2.5 font-medium">Tổng RAM</th>
-                  <th className="pb-2.5 font-medium">Ghi chú</th>
-                  <th className="pb-2.5 text-right font-medium">Hành động</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/60">
-                {metrics.backgroundHogs.map((proc) => {
-                  const isConfirming = confirmingApp === proc.name;
-                  return (
-                    <tr key={proc.name} className="text-slate-300">
-                      <td className="py-2.5 font-mono text-xs text-slate-100">{proc.name}</td>
-                      <td className="py-2.5 text-xs">
-                        <span className="rounded-full border border-slate-700 bg-slate-800/80 px-2 py-0.5 font-mono text-slate-200">
-                          ×{proc.processCount}
-                        </span>
-                      </td>
-                      <td className="py-2.5 text-xs font-medium text-white">
-                        {formatMbToGb(proc.memoryMb)}
-                      </td>
-                      <td className="py-2.5">
-                        {proc.gpuAccelHint ? (
-                          <span className="rounded-full border border-amber-500/20 bg-amber-500/10 px-2.5 py-0.5 text-xs font-semibold text-amber-400">
-                            App nền / GPU Accel
-                          </span>
-                        ) : (
-                          <span className="text-xs text-slate-400">Chiếm RAM cao</span>
-                        )}
-                      </td>
-                      <td className="py-2.5 text-right">
-                        {isConfirming ? (
-                          <div className="inline-flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setConfirmingApp(null);
-                                onCloseApp(proc.name);
-                              }}
-                              aria-label={`Xác nhận đóng ${proc.name}`}
-                              className="inline-flex min-h-[36px] items-center rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white transition-all hover:bg-rose-500"
-                            >
-                              Xác nhận?
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmingApp(null)}
-                              aria-label={`Hủy đóng ${proc.name}`}
-                              className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg border border-slate-700 text-slate-300 hover:bg-slate-800"
-                            >
-                              <X className="h-3.5 w-3.5" aria-hidden="true" />
-                            </button>
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => setConfirmingApp(proc.name)}
-                            aria-label={`Đóng nhóm tiến trình ${proc.name}`}
-                            className="inline-flex min-h-[36px] items-center rounded-lg border border-slate-700 bg-transparent px-3 py-1.5 text-xs font-medium text-slate-200 transition-all hover:border-rose-500/50 hover:bg-rose-500/10 hover:text-rose-300"
-                          >
-                            Đóng
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          <Table head={['Ứng dụng', 'Tổng RAM', 'Tiến trình', 'Ghi chú', '']}>
+            {hogs.map((proc) => (
+              <tr key={proc.name}>
+                <td className="font-semibold break-all">{proc.name}</td>
+                <td className="w-[32%]">
+                  <div className="flex items-center gap-3">
+                    <span className="num w-14 shrink-0">{formatMbToGb(proc.memoryMb)}</span>
+                    <span className="h-2 min-w-16 flex-1" aria-hidden="true">
+                      <span
+                        className="block h-full rounded-full bg-brand"
+                        style={{ width: `${(proc.memoryMb / biggestHog) * 100}%` }}
+                      />
+                    </span>
+                  </div>
+                </td>
+                <td className="num">{proc.processCount}</td>
+                <td className="text-mute">
+                  {proc.gpuAccelHint ? 'App nền, có thể dùng GPU' : 'Chiếm RAM cao'}
+                </td>
+                <td className="text-right whitespace-nowrap">
+                  {confirmingApp === proc.name ? (
+                    <span className="inline-flex gap-2">
+                      <Button
+                        size="sm"
+                        onClick={() => setConfirmingApp(null)}
+                        aria-label={`Hủy đóng ${proc.name}`}
+                      >
+                        Hủy
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        aria-label={`Xác nhận đóng ${proc.name}`}
+                        onClick={() => {
+                          setConfirmingApp(null);
+                          onCloseApp(proc.name);
+                        }}
+                      >
+                        Đóng app
+                      </Button>
+                    </span>
+                  ) : (
+                    <Button
+                      size="sm"
+                      onClick={() => setConfirmingApp(proc.name)}
+                      aria-label={`Đóng ${proc.name}`}
+                    >
+                      Đóng
+                    </Button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </Table>
         )}
-      </section>
+      </Section>
     </div>
   );
 }

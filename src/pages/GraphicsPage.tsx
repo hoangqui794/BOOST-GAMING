@@ -1,4 +1,13 @@
-import { AlertTriangle, CheckCircle2, Cpu, MonitorCog, Sparkles } from 'lucide-react';
+import {
+  Badge,
+  Button,
+  Empty,
+  Notice,
+  PageHeader,
+  Section,
+  SettingRow,
+  Switch,
+} from '../components/ui';
 import { isRefreshRateSuboptimal } from '../lib/format';
 import type { GameId, GraphicsOverview, GraphicsPreset } from '../types';
 
@@ -12,9 +21,13 @@ interface GraphicsPageProps {
 }
 
 const PRESET_LABELS: Array<{ id: GraphicsPreset; label: string; desc: string }> = [
-  { id: 'competitive_fps', label: 'Competitive FPS', desc: 'Tắt bóng & hiệu ứng thừa, tối đa FPS ổn định' },
-  { id: 'balanced', label: 'Balanced', desc: 'Cân bằng độ nét nhân vật và FPS mượt' },
-  { id: 'quality', label: 'Quality', desc: 'Ưu tiên hình ảnh đẹp, vẫn tắt V-Sync' },
+  {
+    id: 'competitive_fps',
+    label: 'FPS cao nhất',
+    desc: 'Tắt bóng & hiệu ứng thừa, tối đa FPS ổn định',
+  },
+  { id: 'balanced', label: 'Cân bằng', desc: 'Cân bằng độ nét nhân vật và FPS mượt' },
+  { id: 'quality', label: 'Hình đẹp', desc: 'Ưu tiên hình ảnh đẹp, vẫn tắt V-Sync' },
 ];
 
 export function GraphicsPage({
@@ -25,242 +38,187 @@ export function GraphicsPage({
   onApplyPreset,
   onApplyHighPerfGpu,
 }: GraphicsPageProps) {
+  const games: Array<{
+    id: GameId;
+    title: string;
+    file: string;
+    configFound: boolean;
+    exeFound: boolean;
+    highPerf: boolean;
+  }> = [
+    {
+      id: 'valorant',
+      title: 'Valorant',
+      file: 'GameUserSettings.ini',
+      configFound: overview?.valorantConfigFound ?? false,
+      exeFound: overview?.valorantExeFound ?? false,
+      highPerf: overview?.valorantGpuHighPerf ?? false,
+    },
+    {
+      id: 'teamfight_tactics',
+      title: 'Đấu Trường Chân Lý (TFT)',
+      file: 'GameUserSettings.ini',
+      configFound: overview?.tftConfigFound ?? false,
+      exeFound: overview?.tftExeFound ?? false,
+      highPerf: overview?.tftGpuHighPerf ?? false,
+    },
+    {
+      id: 'league_of_legends',
+      title: 'Liên Minh Huyền Thoại',
+      file: 'game.cfg',
+      configFound: overview?.leagueConfigFound ?? false,
+      exeFound: overview?.leagueExeFound ?? false,
+      highPerf: overview?.leagueGpuHighPerf ?? false,
+    },
+  ];
+
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-white">Tối ưu Đồ họa Game</h1>
-        <p className="mt-1 text-sm text-slate-400">
-          Kiểm tra GPU, gán GPU rời hiệu năng cao, cảnh báo tần số quét màn hình và preset an toàn cho LoL/TFT & Valorant.
-        </p>
-      </div>
+    <div className="space-y-5">
+      <PageHeader
+        title="Đồ họa game"
+        note="Card đồ họa, tần số quét và mức đồ họa cho từng game."
+      />
 
-      <section className="rounded-xl border border-slate-800/80 bg-slate-900/60 p-5 backdrop-blur-md">
-        <h2 className="text-lg font-semibold tracking-tight text-slate-100">
-          Card đồ họa & Tần số quét màn hình (Refresh Rate)
-        </h2>
-
+      <Section title="Card đồ họa và màn hình">
         {loading && !overview ? (
-          <div className="mt-4 h-24 animate-pulse rounded-xl bg-slate-800/60" />
+          <div className="h-24 animate-pulse rounded-md bg-raised" />
         ) : !overview || overview.gpus.length === 0 ? (
-          <p className="mt-4 rounded-xl border border-dashed border-slate-700/80 p-6 text-center text-sm text-slate-400">
-            Chưa đọc được thông tin GPU từ Windows CIM.
-          </p>
+          <Empty>Chưa đọc được thông tin GPU từ Windows.</Empty>
         ) : (
-          <div className="mt-4 space-y-3">
-            {overview.gpus.map((gpu) => {
-              const lowHz = isRefreshRateSuboptimal(gpu.refreshRateHz, gpu.maxRefreshRateHz);
-              return (
-                <div
-                  key={`${gpu.name}-${gpu.driverVersion}`}
-                  className="rounded-xl border border-slate-800/80 bg-slate-950/60 p-4"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-3">
-                      <MonitorCog className="h-5 w-5 text-blue-400" aria-hidden="true" />
-                      <div>
-                        <p className="text-sm font-semibold text-white">{gpu.name}</p>
-                        <p className="text-xs text-slate-400">
-                          {gpu.vendor} · Driver {gpu.driverVersion}
-                          {gpu.resolution ? ` · ${gpu.resolution}` : ''}
-                        </p>
-                      </div>
-                    </div>
-                    <span className="rounded-full border border-slate-700 bg-slate-800/70 px-3 py-1 text-xs font-semibold text-slate-200">
-                      {gpu.refreshRateHz ? `${gpu.refreshRateHz} Hz` : 'Hz: —'}
-                      {gpu.maxRefreshRateHz ? ` / max ${gpu.maxRefreshRateHz} Hz` : ''}
-                    </span>
+          <div className="space-y-5">
+            {overview.gpus.map((gpu) => (
+              <div key={`${gpu.name}-${gpu.driverVersion}`}>
+                <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-3">
+                  <div className="min-w-0">
+                    <p className="font-display text-2xl leading-tight font-semibold">{gpu.name}</p>
+                    <p className="mt-1 text-mute">
+                      {gpu.vendor}, driver {gpu.driverVersion}
+                      {gpu.resolution ? `, ${gpu.resolution}` : ''}
+                    </p>
                   </div>
-
-                  {lowHz && (
-                    <div className="mt-3 flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-300">
-                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                      <span>
-                        Màn hình đang chạy <strong>{gpu.refreshRateHz} Hz</strong> nhưng hỗ trợ tới{' '}
-                        <strong>{gpu.maxRefreshRateHz} Hz</strong>! Hãy mở Windows Display Settings → Advanced Display để tăng tần số quét.
+                  <p className="num text-4xl leading-none font-bold">
+                    {gpu.refreshRateHz ?? '—'} Hz
+                    {gpu.maxRefreshRateHz && (
+                      <span className="text-lg font-normal text-mute">
+                        {' '}
+                        / tối đa {gpu.maxRefreshRateHz} Hz
                       </span>
-                    </div>
-                  )}
+                    )}
+                  </p>
                 </div>
-              );
-            })}
+                {isRefreshRateSuboptimal(gpu.refreshRateHz, gpu.maxRefreshRateHz) && (
+                  <div className="mt-3">
+                    <Notice tone="warn">
+                      Màn hình đang chạy {gpu.refreshRateHz} Hz nhưng hỗ trợ tới{' '}
+                      {gpu.maxRefreshRateHz} Hz. Mở Windows Display Settings → Advanced Display để
+                      tăng tần số quét.
+                    </Notice>
+                  </div>
+                )}
+              </div>
+            ))}
           </div>
         )}
-      </section>
+      </Section>
 
-      <section className="rounded-xl border border-slate-800/80 bg-slate-900/60 p-5 backdrop-blur-md">
-        <div className="flex items-center gap-2">
-          <Cpu className="h-5 w-5 text-emerald-400" aria-hidden="true" />
-          <h2 className="text-lg font-semibold tracking-tight text-slate-100">
-            Gán GPU rời hiệu năng cao (High Performance GPU)
-          </h2>
-        </div>
-        <p className="mt-1 text-xs text-slate-400">
-          Rất hữu ích cho laptop 2 card (iGPU + NVIDIA/AMD): ép Windows dùng GPU rời khi chạy game Riot.
-        </p>
-
-        <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
-          {(
-            [
-              {
-                id: 'valorant' as GameId,
-                label: 'Valorant',
-                found: overview?.valorantExeFound ?? false,
-                highPerf: overview?.valorantGpuHighPerf ?? false,
-              },
-              {
-                id: 'league_of_legends' as GameId,
-                label: 'LoL / TFT',
-                found: overview?.leagueExeFound ?? false,
-                highPerf: overview?.leagueGpuHighPerf ?? false,
-              },
-            ] as const
-          ).map((g) => (
-            <div
-              key={g.id}
-              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800/80 bg-slate-950/60 p-4"
-            >
-              <div>
-                <p className="text-sm font-semibold text-white">{g.label}</p>
-                <span
-                  className={`mt-1 inline-block rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
-                    !g.found
-                      ? 'border-slate-700 bg-slate-800/70 text-slate-400'
-                      : g.highPerf
-                        ? 'border-emerald-500/20 bg-emerald-500/10 text-emerald-400'
-                        : 'border-amber-500/20 bg-amber-500/10 text-amber-400'
-                  }`}
-                >
-                  {!g.found ? 'Chưa tìm thấy .exe' : g.highPerf ? 'Đã gán GPU rời' : 'Chưa gán'}
-                </span>
+      <Section
+        title="Thiết lập theo game"
+        note="Chỉ chỉnh các mục có sẵn trong menu game, không ReShade, không hook. File gốc được sao lưu tự động; đang mở game thì app sẽ từ chối sửa."
+      >
+        <div className="grid gap-x-8 gap-y-6 min-[860px]:grid-cols-2 min-[1080px]:grid-cols-3">
+          {games.map((game) => (
+            <div key={game.id}>
+              <div className="flex flex-col items-start gap-1.5">
+                <h3 className="text-lg leading-tight font-semibold">{game.title}</h3>
+                <Badge tone={game.configFound ? 'ok' : 'neutral'}>
+                  {game.configFound ? `Đã thấy ${game.file}` : `Chưa thấy ${game.file}`}
+                </Badge>
               </div>
-              <button
-                type="button"
-                disabled={!g.found}
-                onClick={() => onApplyHighPerfGpu(g.id)}
-                className="inline-flex min-h-[44px] items-center rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white transition-all hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {g.highPerf ? 'Áp dụng lại' : 'Gán GPU rời'}
-              </button>
-            </div>
-          ))}
-        </div>
-      </section>
 
-      <section className="grid grid-cols-1 gap-4 md:grid-cols-3">
-        <div className="rounded-xl border border-slate-800/80 bg-slate-900/60 p-5 backdrop-blur-md">
-          <p className="text-sm font-semibold text-white">Windows Game Mode</p>
-          <p className="mt-1 text-xs text-slate-400">Ưu tiên tài nguyên CPU/GPU khi chơi.</p>
-          <button
-            type="button"
-            onClick={() => onToggleGameMode(!(overview?.gameModeEnabled ?? false))}
-            className={`mt-4 inline-flex min-h-[44px] w-full items-center justify-center rounded-lg px-3 py-2 text-sm font-medium transition-all duration-200 ${
-              overview?.gameModeEnabled
-                ? 'border border-emerald-500/30 bg-emerald-600/20 text-emerald-300 hover:bg-emerald-600/30'
-                : 'border border-slate-700 text-slate-300 hover:bg-slate-800/60'
-            }`}
-          >
-            {overview?.gameModeEnabled ? 'Đang BẬT — Bấm để tắt' : 'Đang TẮT — Bấm để bật'}
-          </button>
-        </div>
-
-        <div className="rounded-xl border border-slate-800/80 bg-slate-900/60 p-5 backdrop-blur-md">
-          <p className="text-sm font-semibold text-white">Hiệu ứng trong suốt Windows</p>
-          <p className="mt-1 text-xs text-slate-400">Tắt giúp giảm tải GPU/DWM trên máy yếu.</p>
-          <button
-            type="button"
-            onClick={() => onToggleTransparency(!(overview?.transparencyEnabled ?? true))}
-            className={`mt-4 inline-flex min-h-[44px] w-full items-center justify-center rounded-lg px-3 py-2 text-sm font-medium transition-all duration-200 ${
-              overview?.transparencyEnabled === false
-                ? 'border border-blue-500/30 bg-blue-600/20 text-blue-300 hover:bg-blue-600/30'
-                : 'border border-slate-700 text-slate-300 hover:bg-slate-800/60'
-            }`}
-          >
-            {overview?.transparencyEnabled === false ? 'Đã tắt (tối ưu) — Bật lại' : 'Đang bật — Tắt để tối ưu'}
-          </button>
-        </div>
-
-        <div className="rounded-xl border border-slate-800/80 bg-slate-900/60 p-5 backdrop-blur-md">
-          <p className="text-sm font-semibold text-white">HAGS (GPU Scheduling)</p>
-          <p className="mt-1 text-xs text-slate-400">Chế độ chỉ đọc (đổi cần khởi động lại máy).</p>
-          <div className="mt-4 flex min-h-[44px] items-center justify-center rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2 text-sm font-medium">
-            {overview?.hagsEnabled === true ? (
-              <span className="inline-flex items-center gap-1.5 text-emerald-400">
-                <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-                Đang BẬT
-              </span>
-            ) : overview?.hagsEnabled === false ? (
-              <span className="text-amber-400">Đang TẮT (gợi ý bật trong Graphics Settings)</span>
-            ) : (
-              <span className="text-slate-400">Không xác định</span>
-            )}
-          </div>
-        </div>
-      </section>
-
-      <section className="rounded-xl border border-slate-800/80 bg-slate-900/60 p-5 backdrop-blur-md">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-lg font-semibold tracking-tight text-slate-100">
-              Preset cấu hình đồ họa hợp lệ (backup bản gốc tự động)
-            </h2>
-            <p className="mt-1 text-xs text-slate-400">
-              Chỉ chỉnh các key đồ họa chuẩn có sẵn trong menu game; app sẽ từ chối sửa nếu game đang mở.
-            </p>
-          </div>
-          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/20 bg-emerald-500/10 px-2.5 py-0.5 text-xs font-semibold text-emerald-400">
-            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-            Không ReShade / Không hook
-          </span>
-        </div>
-
-        <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
-          {(
-            [
-              {
-                id: 'valorant' as GameId,
-                title: 'Valorant (GameUserSettings.ini)',
-                found: overview?.valorantConfigFound ?? false,
-              },
-              {
-                id: 'league_of_legends' as GameId,
-                title: 'LoL / TFT (game.cfg)',
-                found: overview?.leagueConfigFound ?? false,
-              },
-            ] as const
-          ).map((game) => (
-            <div
-              key={game.id}
-              className="rounded-xl border border-slate-800/80 bg-slate-950/60 p-4"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-sm font-semibold text-white">{game.title}</p>
-                <span
-                  className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
-                    game.found
-                      ? 'border-emerald-500/20 bg-emerald-500/10 text-emerald-400'
-                      : 'border-slate-700 bg-slate-800/70 text-slate-400'
-                  }`}
-                >
-                  {game.found ? 'Tìm thấy file' : 'Chưa tìm thấy'}
-                </span>
-              </div>
-              <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <div className="mt-3 space-y-1.5">
                 {PRESET_LABELS.map((preset) => (
                   <button
                     key={preset.id}
                     type="button"
                     onClick={() => onApplyPreset(game.id, preset.id)}
-                    className="flex min-h-[44px] flex-col items-start rounded-lg border border-slate-700 bg-transparent p-2.5 text-left transition-all duration-200 hover:border-blue-500/60 hover:bg-blue-600/10"
+                    className="group flex w-full items-center justify-between gap-4 rounded-md bg-raised px-4 py-2.5 text-left transition-colors hover:bg-brand"
                   >
-                    <span className="text-xs font-semibold text-white">{preset.label}</span>
-                    <span className="mt-0.5 text-[11px] leading-snug text-slate-400">{preset.desc}</span>
+                    <span className="min-w-0">
+                      <span className="block font-semibold">{preset.label}</span>
+                      <span className="block text-[13px] text-mute group-hover:text-white">
+                        {preset.desc}
+                      </span>
+                    </span>
+                    <span className="shrink-0 text-[13px] font-semibold text-brand-soft group-hover:text-white">
+                      Áp dụng
+                    </span>
                   </button>
                 ))}
+              </div>
+
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
+                <div>
+                  <p className="font-semibold">GPU rời hiệu năng cao</p>
+                  <p
+                    className={`text-[13px] ${
+                      !game.exeFound ? 'text-mute' : game.highPerf ? 'text-ok' : 'text-warn'
+                    }`}
+                  >
+                    {!game.exeFound
+                      ? 'Chưa tìm thấy file .exe của game'
+                      : game.highPerf
+                        ? 'Đã gán GPU rời'
+                        : 'Chưa gán'}
+                  </p>
+                </div>
+                <Button
+                  variant={game.exeFound && !game.highPerf ? 'primary' : 'secondary'}
+                  disabled={!game.exeFound}
+                  onClick={() => onApplyHighPerfGpu(game.id)}
+                >
+                  {game.highPerf ? 'Áp dụng lại' : 'Gán GPU rời'}
+                </Button>
               </div>
             </div>
           ))}
         </div>
-      </section>
+        <p className="mt-4 text-[13px] text-mute">
+          Gán GPU rời có ích cho laptop hai card: Windows sẽ luôn dùng NVIDIA/AMD khi chạy game Riot.
+        </p>
+      </Section>
+
+      <Section title="Thiết lập Windows">
+        <SettingRow title="Game Mode" note="Ưu tiên tài nguyên CPU/GPU cho game đang chơi.">
+          <Switch
+            label="Game Mode"
+            checked={overview?.gameModeEnabled ?? false}
+            onChange={onToggleGameMode}
+          />
+        </SettingRow>
+        <SettingRow
+          title="Hiệu ứng trong suốt"
+          note="Nên tắt trên máy yếu để giảm tải cho GPU."
+          badge={overview?.transparencyEnabled === false && <Badge tone="ok">Đã tối ưu</Badge>}
+        >
+          <Switch
+            label="Hiệu ứng trong suốt"
+            checked={overview?.transparencyEnabled ?? true}
+            onChange={onToggleTransparency}
+          />
+        </SettingRow>
+        <SettingRow
+          title="HAGS (GPU Scheduling)"
+          note="App chỉ đọc mục này. Muốn đổi, vào Graphics Settings của Windows rồi khởi động lại máy."
+        >
+          {overview?.hagsEnabled === true ? (
+            <Badge tone="ok">Đang bật</Badge>
+          ) : overview?.hagsEnabled === false ? (
+            <Badge tone="warn">Đang tắt, nên bật</Badge>
+          ) : (
+            <Badge>Không xác định</Badge>
+          )}
+        </SettingRow>
+      </Section>
     </div>
   );
 }

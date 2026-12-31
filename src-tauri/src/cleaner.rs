@@ -42,6 +42,7 @@ fn target_directories(target: CleanupTarget) -> Vec<PathBuf> {
                 dirs.push(lad.join("CrashDumps"));
                 dirs.push(lad.join(r"Microsoft\Windows\WER\ReportArchive"));
                 dirs.push(lad.join(r"Microsoft\Windows\WER\ReportQueue"));
+                dirs.push(lad.join(r"TFT\Saved\Crashes"));
             }
             dirs
         }
@@ -54,6 +55,7 @@ fn target_directories(target: CleanupTarget) -> Vec<PathBuf> {
             if let Some(lad) = local_app_data {
                 dirs.push(lad.join(r"Riot Games\Riot Client\Logs"));
                 dirs.push(lad.join(r"VALORANT\Saved\Logs"));
+                dirs.push(lad.join(r"TFT\Saved\Logs"));
             }
             dirs
         }
@@ -277,8 +279,8 @@ pub fn scan_junk_targets() -> Vec<JunkCategoryReport> {
         },
         JunkSpec {
             id: CleanupTarget::RiotLogs,
-            label: "Nhật ký cũ Riot / Valorant / LoL",
-            description: "Log cũ từ Riot Client, Valorant và Liên Minh Huyền Thoại.",
+            label: "Nhật ký cũ Riot / Valorant / TFT / LoL",
+            description: "Log cũ từ Riot Client, Valorant, Đấu Trường Chân Lý (TFT) và LoL.",
             recommended_default: true,
             requires_game_closed: true,
             warning: None,

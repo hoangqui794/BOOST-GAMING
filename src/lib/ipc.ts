@@ -81,6 +81,26 @@ const DEMO_METRICS: SystemMetrics = {
   automation: DEMO_AUTOMATION,
 };
 
+/** Browser preview only: small movement so charts and bars look alive. */
+function demoMetrics(): SystemMetrics {
+  const mem = DEMO_METRICS.memoryBreakdown;
+  const used = Math.round(mem.physicalUsedMb + (Math.random() - 0.5) * 900);
+  const percent = (used / mem.physicalTotalMb) * 100;
+  return {
+    ...DEMO_METRICS,
+    cpuUsagePercent: 14 + Math.random() * 28,
+    totalMemoryMb: mem.physicalTotalMb,
+    usedMemoryMb: used,
+    memoryUsagePercent: percent,
+    memoryBreakdown: {
+      ...mem,
+      physicalUsedMb: used,
+      physicalAvailableMb: mem.physicalTotalMb - used,
+      physicalUsagePercent: percent,
+    },
+  };
+}
+
 const DEMO_DNS: PingBenchmarkResult[] = [
   { id: 'cloudflare', label: 'Cloudflare (1.1.1.1)', targetIp: '1.1.1.1', avgMs: 14.2, jitterMs: 1.4, packetLossPercent: 0, samplesMs: [13.5, 14.8, 13.9, 14.6] },
   { id: 'google', label: 'Google DNS (8.8.8.8)', targetIp: '8.8.8.8', avgMs: 21.6, jitterMs: 2.3, packetLossPercent: 0, samplesMs: [20.1, 22.8, 21.2, 22.3] },
@@ -103,11 +123,14 @@ const DEMO_GRAPHICS: GraphicsOverview = {
   hagsEnabled: true,
   transparencyEnabled: true,
   valorantConfigFound: true,
-  leagueConfigFound: true,
+  leagueConfigFound: false,
+  tftConfigFound: true,
   valorantExeFound: true,
-  leagueExeFound: true,
+  leagueExeFound: false,
+  tftExeFound: true,
   valorantGpuHighPerf: false,
-  leagueGpuHighPerf: true,
+  leagueGpuHighPerf: false,
+  tftGpuHighPerf: true,
 };
 
 const DEMO_PREVIEW: PreviewChange[] = [
@@ -173,7 +196,7 @@ function demoNoop(actionLabel: string): ActionResult {
 }
 
 export async function getSystemMetrics(): Promise<SystemMetrics> {
-  if (!isTauriRuntime()) return DEMO_METRICS;
+  if (!isTauriRuntime()) return demoMetrics();
   return invoke<SystemMetrics>('get_system_metrics');
 }
 
