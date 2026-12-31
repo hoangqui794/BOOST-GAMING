@@ -5,10 +5,12 @@ pub mod cleaner;
 pub mod detector;
 pub mod elevation;
 pub mod error;
+pub mod games;
 pub mod graphics;
 pub mod models;
 pub mod network;
 pub mod optimizer;
+pub mod perf;
 pub mod ram;
 pub mod rollback;
 pub mod security;
@@ -16,7 +18,7 @@ pub mod services;
 pub mod whitelist;
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -24,13 +26,16 @@ use tauri::{Manager, State, WindowEvent};
 
 use automation::AutomationController;
 use detector::ProcessMonitor;
+use elevation::AdminAction;
 use error::{AppError, AppResult};
+use games::GameScan;
 use models::{
     ActionResult, AutomationSettings, AutomationStatus, CleanupSummary, CleanupTarget, DnsPreset,
     GameId, GraphicsOverview, GraphicsPreset, JunkCategoryReport, LivePingPoint,
     NetworkTweaksStatus, PingBenchmarkResult, PowerPlanMode, PreviewChange, RamCleanResult,
     RollbackEntry, SafeServiceId, SafeServiceInfo, StartupAppEntry, SystemMetrics,
 };
+use perf::{PerfRecorder, PerfReport};
 use rollback::RollbackStore;
 use security::{app_data_dir, is_elevated};
 
@@ -38,6 +43,9 @@ pub struct AppState {
     pub monitor: Arc<ProcessMonitor>,
     pub rollback: Arc<RollbackStore>,
     pub automation: Arc<AutomationController>,
+    pub perf: Arc<PerfRecorder>,
+    /// Left over from before a restart as Administrator; handed to the UI once.
+    pub startup_action: Mutex<Option<AdminAction>>,
 }
 
 #[tauri::command]
@@ -225,6 +233,39 @@ fn apply_game_graphics_preset(
     graphics::apply_graphics_preset(game, preset, &state.rollback)
 }
 
+#[tauri::command(async)]
+fn scan_installed_games(state: State<'_, AppState>) -> AppResult<GameScan> {
+    let games = games::refresh_watched_games(&state.monitor, &state.rollback);
+    games::record_scan(games, &state.rollback)
+}
+
+#[tauri::command(async)]
+fn set_game_boost(name: String, enabled: bool, state: State<'_, AppState>) -> AppResult<()> {
+    games::set_game_boost(&name, enabled, &state.monitor, &state.rollback)
+}
+
+#[tauri::command]
+fn raise_tft_frame_cap(state: State<'_, AppState>) -> AppResult<ActionResult> {
+    if state.monitor.is_game_running(GameId::TeamfightTactics)? {
+        return Err(AppError::GameRunning);
+    }
+    graphics::raise_tft_frame_cap(&state.rollback)
+}
+
+#[tauri::command]
+fn get_performance_report(state: State<'_, AppState>) -> AppResult<PerfReport> {
+    state.perf.report(&state.rollback)
+}
+
+/// Stores the FPS the player read from the in-game counter. `None` clears it.
+#[tauri::command]
+fn set_session_fps(id: i64, fps: Option<u32>, state: State<'_, AppState>) -> AppResult<()> {
+    if fps.is_some_and(|value| !(1..=1000).contains(&value)) {
+        return Err(AppError::InvalidInput("FPS phải từ 1 đến 1000.".into()));
+    }
+    state.rollback.set_perf_session_fps(id, fps)
+}
+
 #[tauri::command]
 fn get_rollback_entries(state: State<'_, AppState>) -> AppResult<Vec<RollbackEntry>> {
     state.rollback.list_active()
@@ -368,10 +409,31 @@ fn get_protected_process_list() -> Vec<&'static str> {
 
 /// Runs off the main thread because the UAC prompt blocks until the user answers.
 #[tauri::command(async)]
-fn relaunch_as_admin(app: tauri::AppHandle) -> AppResult<()> {
-    elevation::start_elevated_copy()?;
+fn relaunch_as_admin(then: Option<AdminAction>, app: tauri::AppHandle) -> AppResult<()> {
+    elevation::start_elevated_copy(then)?;
     app.exit(0);
     Ok(())
+}
+
+/// The action the user asked for just before the app restarted as Administrator.
+#[tauri::command]
+fn take_startup_action(state: State<'_, AppState>) -> AppResult<Option<AdminAction>> {
+    let action = state
+        .startup_action
+        .lock()
+        .map_err(|_| AppError::StateLock)?
+        .take();
+    Ok(action.filter(|_| is_elevated()))
+}
+
+#[tauri::command]
+fn get_always_admin(state: State<'_, AppState>) -> bool {
+    elevation::always_admin(&state.rollback)
+}
+
+#[tauri::command]
+fn set_always_admin(enabled: bool, state: State<'_, AppState>) -> AppResult<()> {
+    elevation::set_always_admin(&state.rollback, enabled)
 }
 
 fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
@@ -422,9 +484,15 @@ pub fn run() {
     let db_path = data_dir.join("state.db");
     let rollback =
         Arc::new(RollbackStore::open(&db_path).expect("failed to initialize rollback database"));
+    if elevation::elevate_at_start(&rollback) {
+        return;
+    }
     let monitor = Arc::new(ProcessMonitor::new());
     let automation = Arc::new(AutomationController::new(&rollback));
 
+    let perf = Arc::new(PerfRecorder::default());
+
+    let watcher_perf = Arc::clone(&perf);
     let watcher_monitor = Arc::clone(&monitor);
     let watcher_rollback = Arc::clone(&rollback);
     let watcher_automation = Arc::clone(&automation);
@@ -442,15 +510,19 @@ pub fn run() {
             monitor,
             rollback,
             automation,
+            perf,
+            startup_action: Mutex::new(elevation::startup_action()),
         })
         .setup(move |app| {
             setup_tray(app)?;
             automation::recover_stale_auto_boost(&watcher_monitor, &watcher_rollback);
+            perf::start_recorder(Arc::clone(&watcher_perf), Arc::clone(&watcher_rollback));
             automation::start_background_watcher(
                 app.handle().clone(),
                 watcher_monitor,
                 watcher_rollback,
                 watcher_automation,
+                watcher_perf,
             );
             Ok(())
         })
@@ -491,6 +563,14 @@ pub fn run() {
             preview_all_changes,
             get_protected_process_list,
             relaunch_as_admin,
+            take_startup_action,
+            get_always_admin,
+            set_always_admin,
+            scan_installed_games,
+            set_game_boost,
+            raise_tft_frame_cap,
+            get_performance_report,
+            set_session_fps,
         ])
         .run(tauri::generate_context!())
         .expect("error while running RiotBoost");

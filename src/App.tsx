@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Download, Shield, X, XCircle } from 'lucide-react';
+import { FpsCapNotice } from './components/FpsCapNotice';
 import { Sidebar } from './components/Sidebar';
 import { TitleBar } from './components/TitleBar';
 import { Button } from './components/ui';
@@ -10,6 +11,7 @@ import {
   cleanSelectedTargets,
   closeBackgroundApp,
   flushDnsCache,
+  getAlwaysAdmin,
   getGraphicsOverview,
   getNetworkTweaksStatus,
   getProtectedProcessList,
@@ -18,13 +20,18 @@ import {
   isTauriRuntime,
   listSafeServices,
   previewAllChanges,
+  raiseTftFrameCap,
   relaunchAsAdmin,
   restoreAllSnapshots,
+  scanInstalledGames,
   scanJunkTargets,
   scanStartupApps,
+  setAlwaysAdmin,
+  setGameBoost,
   setSafeServiceRunning,
   switchDnsPreset,
   switchPowerPlan,
+  takeStartupAction,
   toggleGameMode,
   toggleGameQos,
   toggleNetworkLowLatency,
@@ -43,14 +50,17 @@ import { GraphicsPage } from './pages/GraphicsPage';
 import { NetworkPage } from './pages/NetworkPage';
 import { OptimizerPage } from './pages/OptimizerPage';
 import { OverviewPage } from './pages/OverviewPage';
+import { PerformancePage } from './pages/PerformancePage';
 import { SecurityPage } from './pages/SecurityPage';
 import { HISTORY_SLOTS } from './types';
 import type {
   ActionResult,
+  AdminAction,
   AutomationSettings,
   CleanupTarget,
   DnsPreset,
   GameId,
+  GameScan,
   GraphicsOverview,
   GraphicsPreset,
   JunkCategoryReport,
@@ -76,6 +86,31 @@ interface ToastState {
 
 let nextToastId = 1;
 
+/** Snapshots that only an administrator can put back. */
+const ADMIN_CATEGORIES = new Set([
+  'network_dns',
+  'network_qos',
+  'network_throttling',
+  'network_tcp',
+  'service',
+  'auto_service',
+]);
+
+function performAdminAction(action: AdminAction): Promise<ActionResult> {
+  switch (action.kind) {
+    case 'dns':
+      return switchDnsPreset(action.preset);
+    case 'qos':
+      return toggleGameQos(action.enabled);
+    case 'low_latency':
+      return toggleNetworkLowLatency(action.enabled);
+    case 'service':
+      return setSafeServiceRunning(action.id, action.running);
+    case 'restore_all':
+      return restoreAllSnapshots();
+  }
+}
+
 function extractErrorMessage(err: unknown): string {
   if (err && typeof err === 'object' && 'message' in err && typeof err.message === 'string') {
     return err.message;
@@ -92,12 +127,16 @@ export function App() {
   const [graphics, setGraphics] = useState<GraphicsOverview | null>(null);
   const [tweaksStatus, setTweaksStatus] = useState<NetworkTweaksStatus | null>(null);
   const [benchmarks, setBenchmarks] = useState<PingBenchmarkResult[]>([]);
+  const [gameScan, setGameScan] = useState<GameScan | null>(null);
+  const [scanningGames, setScanningGames] = useState(false);
+  const [showGameNews, setShowGameNews] = useState(false);
   const [snapshots, setSnapshots] = useState<RollbackEntry[]>([]);
   const [previews, setPreviews] = useState<PreviewChange[]>([]);
   const [whitelist, setWhitelist] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [trimming, setTrimming] = useState(false);
   const [relaunching, setRelaunching] = useState(false);
+  const [alwaysAdmin, setAlwaysAdminState] = useState(false);
   const [benchmarking, setBenchmarking] = useState(false);
   const [junkReports, setJunkReports] = useState<JunkCategoryReport[]>([]);
   const [scanningJunk, setScanningJunk] = useState(false);
@@ -128,7 +167,10 @@ export function App() {
     setToast(null);
   }, []);
 
+  const inGame = useRef(false);
+
   const recordMetrics = useCallback((m: SystemMetrics) => {
+    inGame.current = m.activeGames.length > 0;
     setMetrics(m);
     setHistory((prev) => [
       ...prev.slice(-(HISTORY_SLOTS - 1)),
@@ -170,8 +212,12 @@ export function App() {
 
   // Low-overhead polling: pauses automatically when the window is hidden or in tray.
   useEffect(() => {
+    let ticks = 0;
     const timer = window.setInterval(() => {
       if (document.hidden) return;
+      // While the player is in a game, refresh only every 30 s to leave the CPU alone.
+      ticks += 1;
+      if (inGame.current && !document.hasFocus() && ticks % 6 !== 0) return;
       void getSystemMetrics()
         .then(recordMetrics)
         .catch(() => {});
@@ -205,6 +251,110 @@ export function App() {
       setRelaunching(false);
     }
   }, [showToast]);
+
+  const isElevated = metrics?.isElevated ?? null;
+
+  /**
+   * Runs the action, or first asks Windows for administrator rights: on approval this window
+   * closes and the elevated copy finishes the job (see the startup effect below).
+   */
+  const runAdminAction = useCallback(
+    async (action: AdminAction): Promise<string | null> => {
+      if (isElevated !== false) return runAction(() => performAdminAction(action));
+      try {
+        await relaunchAsAdmin(action);
+        return null;
+      } catch (err) {
+        const message = extractErrorMessage(err);
+        showToast('error', message);
+        return message;
+      }
+    },
+    [isElevated, runAction, showToast],
+  );
+
+  const handleRestoreAll = useCallback(() => {
+    if (snapshots.some((s) => ADMIN_CATEGORIES.has(s.category))) {
+      void runAdminAction({ kind: 'restore_all' });
+    } else {
+      void runAction(restoreAllSnapshots);
+    }
+  }, [runAction, runAdminAction, snapshots]);
+
+  /** Looks for installed games; a manual scan always reports back, an automatic one only news. */
+  const handleScanGames = useCallback(
+    async (manual: boolean) => {
+      try {
+        setScanningGames(true);
+        const scan = await scanInstalledGames();
+        setGameScan(scan);
+        if (scan.firstScan || scan.newGames.length > 0) setShowGameNews(true);
+        else if (manual) showToast('success', `Đã quét xong, máy có ${scan.games.length} game.`);
+      } catch (err) {
+        if (manual) showToast('error', extractErrorMessage(err));
+      } finally {
+        setScanningGames(false);
+      }
+    },
+    [showToast],
+  );
+
+  const handleGameBoost = useCallback(
+    async (name: string, enabled: boolean) => {
+      try {
+        await setGameBoost(name, enabled);
+        setGameScan(await scanInstalledGames());
+        showToast(
+          'success',
+          enabled ? `Sẽ tự tăng tốc khi chơi ${name}.` : `Không tự tăng tốc cho ${name} nữa.`,
+        );
+      } catch (err) {
+        showToast('error', extractErrorMessage(err));
+      }
+    },
+    [showToast],
+  );
+
+  const startupActionTaken = useRef(false);
+
+  useEffect(() => {
+    if (startupActionTaken.current) return;
+    startupActionTaken.current = true;
+    void handleScanGames(false);
+    void getAlwaysAdmin()
+      .then(setAlwaysAdminState)
+      .catch(() => {});
+    void takeStartupAction()
+      .then((action) => {
+        if (!action) return;
+        if (action.kind === 'service') {
+          setOptimizerView('services');
+          setActiveTab('optimizer');
+        } else {
+          setActiveTab(action.kind === 'restore_all' ? 'security' : 'network');
+        }
+        void runAction(() => performAdminAction(action));
+      })
+      .catch(() => {});
+  }, [handleScanGames, runAction]);
+
+  const handleAlwaysAdmin = useCallback(
+    async (enabled: boolean) => {
+      try {
+        await setAlwaysAdmin(enabled);
+        setAlwaysAdminState(enabled);
+        showToast(
+          'success',
+          enabled
+            ? 'Từ lần mở sau, app sẽ xin quyền Admin ngay khi khởi động.'
+            : 'App sẽ mở bằng quyền thường.',
+        );
+      } catch (err) {
+        showToast('error', extractErrorMessage(err));
+      }
+    },
+    [showToast],
+  );
 
   const handleTrimRam = useCallback(async () => {
     try {
@@ -303,9 +453,9 @@ export function App() {
 
   const handleToggleService = useCallback(
     (id: SafeServiceId, running: boolean) => {
-      void runAction(() => setSafeServiceRunning(id, running));
+      void runAdminAction({ kind: 'service', id, running });
     },
-    [runAction],
+    [runAdminAction],
   );
 
   const handleCheckUpdate = useCallback(
@@ -357,6 +507,14 @@ export function App() {
       setUpdateProgress(null);
     }
   }, [availableUpdate, updatingApp, showToast]);
+
+  const fpsCapNotice = graphics?.tftFpsCapTarget != null && graphics.tftFpsCap !== null && (
+    <FpsCapNotice
+      cap={graphics.tftFpsCap}
+      target={graphics.tftFpsCapTarget}
+      onRaise={() => runAction(raiseTftFrameCap)}
+    />
+  );
 
   // Shown beside anything Windows only allows for administrators.
   const adminAction = metrics?.isElevated === false && (
@@ -424,6 +582,13 @@ export function App() {
               <OverviewPage
                 metrics={metrics}
                 history={history}
+                gameScan={gameScan}
+                scanningGames={scanningGames}
+                showGameNews={showGameNews}
+                onDismissGameNews={() => setShowGameNews(false)}
+                onScanGames={() => void handleScanGames(true)}
+                onTuneGame={() => handleSelectTab('graphics')}
+                onGameBoost={(name, enabled) => void handleGameBoost(name, enabled)}
                 adminAction={adminAction}
                 loading={loading}
                 trimming={trimming}
@@ -431,28 +596,35 @@ export function App() {
                 onRefresh={() => void refreshCore()}
                 onTrimRam={() => void handleTrimRam()}
                 onCloseApp={(name) => void runAction(() => closeBackgroundApp(name))}
-                onRestoreAll={() => void runAction(restoreAllSnapshots)}
+                onRestoreAll={handleRestoreAll}
+              />
+            )}
+
+            {activeTab === 'performance' && (
+              <PerformancePage
+                fpsCapNotice={fpsCapNotice}
+                onError={(message) => showToast('error', message)}
               />
             )}
 
             {activeTab === 'network' && (
               <NetworkPage
                 benchmarks={benchmarks}
-                adminAction={adminAction}
                 benchmarking={benchmarking}
                 isElevated={metrics?.isElevated ?? false}
                 tweaksStatus={tweaksStatus}
                 onRunBenchmark={() => void handleBenchmark()}
                 onFlushDns={() => void runAction(flushDnsCache)}
-                onSwitchDns={(preset: DnsPreset) => runAction(() => switchDnsPreset(preset))}
-                onToggleQos={(enabled) => runAction(() => toggleGameQos(enabled))}
-                onToggleLowLatency={(enabled) => runAction(() => toggleNetworkLowLatency(enabled))}
+                onSwitchDns={(preset: DnsPreset) => runAdminAction({ kind: 'dns', preset })}
+                onToggleQos={(enabled) => runAdminAction({ kind: 'qos', enabled })}
+                onToggleLowLatency={(enabled) => runAdminAction({ kind: 'low_latency', enabled })}
               />
             )}
 
             {activeTab === 'graphics' && (
               <GraphicsPage
                 overview={graphics}
+                fpsCapNotice={fpsCapNotice}
                 loading={loading}
                 onToggleGameMode={(enabled) => void runAction(() => toggleGameMode(enabled))}
                 onToggleTransparency={(enabled) => void runAction(() => toggleTransparency(enabled))}
@@ -481,6 +653,8 @@ export function App() {
                 scanningStartup={scanningStartup}
                 safeServices={safeServices}
                 adminAction={adminAction}
+                alwaysAdmin={alwaysAdmin}
+                onAlwaysAdmin={(enabled) => void handleAlwaysAdmin(enabled)}
                 isElevated={metrics?.isElevated ?? false}
                 onSwitchPowerPlan={(mode: PowerPlanMode) => void runAction(() => switchPowerPlan(mode))}
                 onTrimRam={() => void handleTrimRam()}
@@ -497,7 +671,7 @@ export function App() {
               <SecurityPage
                 snapshots={snapshots}
                 whitelist={whitelist}
-                onRestoreAll={() => void runAction(restoreAllSnapshots)}
+                onRestoreAll={handleRestoreAll}
               />
             )}
           </div>

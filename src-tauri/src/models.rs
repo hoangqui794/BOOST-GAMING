@@ -231,7 +231,8 @@ pub struct SystemMetrics {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DetectedGame {
-    pub id: GameId,
+    /// `None` for games outside Riot's, which are recognised by their install folder.
+    pub id: Option<GameId>,
     pub name: String,
     pub process_name: String,
     pub pid: u32,
@@ -359,6 +360,10 @@ pub struct GraphicsOverview {
     pub valorant_preset: Option<GraphicsPreset>,
     pub league_preset: Option<GraphicsPreset>,
     pub tft_preset: Option<GraphicsPreset>,
+    /// FPS limit saved by TFT; 0 means unlimited.
+    pub tft_fps_cap: Option<u32>,
+    /// Set when that limit wastes a faster display: the value RiotBoost would raise it to.
+    pub tft_fps_cap_target: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize)]

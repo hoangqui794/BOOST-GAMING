@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::error::{AppError, AppResult};
 use crate::models::{ActionResult, GameId, GpuInfo, GraphicsOverview, GraphicsPreset};
@@ -58,7 +59,8 @@ pub fn detect_gpus() -> Vec<GpuInfo> {
         _ => Vec::new(),
     };
 
-    list.into_iter()
+    let gpus: Vec<GpuInfo> = list
+        .into_iter()
         .filter_map(|item| {
             let name = item.get("Name")?.as_str()?.trim().to_string();
             let driver_version = item
@@ -93,7 +95,10 @@ pub fn detect_gpus() -> Vec<GpuInfo> {
                 resolution,
             })
         })
-        .collect()
+        .collect();
+    let hz = gpus.iter().filter_map(|gpu| gpu.refresh_rate_hz).max();
+    DISPLAY_HZ.store(hz.unwrap_or(0), Ordering::Relaxed);
+    gpus
 }
 
 fn infer_gpu_vendor(name: &str) -> &'static str {
@@ -296,11 +301,14 @@ pub fn restore_gpu_preference_raw(_exe_key: &str, _prev_value: &str) -> AppResul
 }
 
 pub fn get_graphics_overview() -> GraphicsOverview {
+    // Queried first: the FPS-limit check below needs the display refresh rate it caches.
+    let gpus = detect_gpus();
+    let tft_fps_cap = read_tft_frame_cap();
     let val_exe = find_game_exe(GameId::Valorant);
     let lol_exe = find_game_exe(GameId::LeagueOfLegends);
     let tft_exe = find_game_exe(GameId::TeamfightTactics);
     GraphicsOverview {
-        gpus: detect_gpus(),
+        gpus,
         game_mode_enabled: read_game_mode_enabled(),
         hags_enabled: read_hags_enabled(),
         transparency_enabled: read_transparency_enabled(),
@@ -316,6 +324,8 @@ pub fn get_graphics_overview() -> GraphicsOverview {
         valorant_preset: read_active_preset(GameId::Valorant),
         league_preset: read_active_preset(GameId::LeagueOfLegends),
         tft_preset: read_active_preset(GameId::TeamfightTactics),
+        tft_fps_cap,
+        tft_fps_cap_target: raised_frame_cap(tft_fps_cap),
     }
 }
 
@@ -554,15 +564,105 @@ fn read_active_preset(game: GameId) -> Option<GraphicsPreset> {
     active
 }
 
-/// Applies a safe graphics preset to LoL/TFT (`game.cfg`) or Valorant (`GameUserSettings.ini`).
-/// Always verifies backup succeeds before atomic replacement.
-pub fn apply_graphics_preset(
-    game: GameId,
-    preset: GraphicsPreset,
-    store: &RollbackStore,
-) -> AppResult<ActionResult> {
-    let targets = config_paths(game);
+/// Refresh rate of the fastest active display, cached because querying it is slow. 0 = unknown.
+static DISPLAY_HZ: AtomicU32 = AtomicU32::new(0);
 
+/// Highest limit offered by TFT's own video settings that is known to be accepted.
+const TFT_HIGH_FRAME_CAP: u32 = 120;
+
+/// TFT stores its limit twice: as `FrameRateLimit` and inside the `GraphicsSettings` struct as
+/// `PreferredFrameRateLimit`. Searching for the shorter name finds both.
+const FRAME_LIMIT_KEY: &str = "FrameRateLimit=";
+
+fn leading_number(text: &str) -> &str {
+    let end = text
+        .find(|c: char| !c.is_ascii_digit() && c != '.')
+        .unwrap_or(text.len());
+    &text[..end]
+}
+
+/// The lowest non-zero limit wins; `Some(0)` means the file says unlimited.
+fn parse_frame_cap(content: &str) -> Option<u32> {
+    let caps: Vec<u32> = content
+        .match_indices(FRAME_LIMIT_KEY)
+        .filter_map(|(at, key)| {
+            leading_number(&content[at + key.len()..])
+                .parse::<f32>()
+                .ok()
+        })
+        .map(|cap| cap.round() as u32)
+        .collect();
+    caps.iter()
+        .copied()
+        .filter(|cap| *cap > 0)
+        .min()
+        .or(caps.first().copied())
+}
+
+/// Rewrites only the numbers of existing limits below `target`; every other byte is preserved.
+fn raise_frame_caps(content: &str, target: u32) -> String {
+    let mut out = String::with_capacity(content.len() + 4);
+    let mut rest = content;
+    while let Some(at) = rest.find(FRAME_LIMIT_KEY) {
+        let (before, after) = rest.split_at(at + FRAME_LIMIT_KEY.len());
+        out.push_str(before);
+        let number = leading_number(after);
+        match number.parse::<f32>() {
+            Ok(cap) if cap > 0.0 && cap < target as f32 => {
+                out.push_str(&format!("{target}.000000"));
+            }
+            _ => out.push_str(number),
+        }
+        rest = &after[number.len()..];
+    }
+    out.push_str(rest);
+    out
+}
+
+pub fn read_tft_frame_cap() -> Option<u32> {
+    parse_frame_cap(&fs::read_to_string(find_tft_config()?).ok()?)
+}
+
+fn raised_cap_for(cap: Option<u32>, display_hz: u32) -> Option<u32> {
+    let cap = cap?;
+    (display_hz >= TFT_HIGH_FRAME_CAP && cap > 0 && cap < TFT_HIGH_FRAME_CAP)
+        .then_some(TFT_HIGH_FRAME_CAP)
+}
+
+/// The limit worth raising to, or `None` when the current one already suits the display.
+pub fn raised_frame_cap(cap: Option<u32>) -> Option<u32> {
+    raised_cap_for(cap, DISPLAY_HZ.load(Ordering::Relaxed))
+}
+
+/// Raises TFT's FPS limit for high-refresh displays. The caller ensures the game is closed.
+pub fn raise_tft_frame_cap(store: &RollbackStore) -> AppResult<ActionResult> {
+    let game = GameId::TeamfightTactics;
+    let Some(target) = raised_frame_cap(read_tft_frame_cap()) else {
+        return Err(AppError::InvalidInput(
+            "Giới hạn FPS của TFT đã phù hợp với màn hình.".into(),
+        ));
+    };
+    let backup_id = patch_game_configs(game, store, &format!("FPS {target}"), |original| {
+        raise_frame_caps(original, target)
+    })?;
+    Ok(ActionResult {
+        ok: true,
+        message: format!("Đã nâng giới hạn TFT lên {target} FPS (đã sao lưu file gốc)."),
+        bytes_freed: None,
+        files_removed: None,
+        backup_id,
+    })
+}
+
+/// Backs up and rewrites every config file of `game`. The backup taken before the first
+/// unrestored change is kept, so undo always returns to the player's own settings.
+fn patch_game_configs(
+    game: GameId,
+    store: &RollbackStore,
+    label: &str,
+    patch: impl Fn(&str) -> String,
+) -> AppResult<Option<i64>> {
+    let targets = config_paths(game);
     if targets.is_empty() {
         return Err(AppError::InvalidInput(format!(
             "Không tìm thấy file cấu hình của {}. Hãy mở game ít nhất 1 lần để game tạo file cấu hình.",
@@ -572,8 +672,6 @@ pub fn apply_graphics_preset(
 
     let backup_dir = app_data_dir()?.join("backups");
     fs::create_dir_all(&backup_dir)?;
-
-    let (section, updates) = preset_ini_updates(game, preset);
     let mut last_backup_id = None;
 
     for (idx, path) in targets.iter().enumerate() {
@@ -583,27 +681,54 @@ pub fn apply_graphics_preset(
             ));
         }
         let original = fs::read_to_string(path)?;
+        let tweak_key = format!("{}:{idx}", game.as_str());
         let backup_file = backup_dir.join(format!("{}-{idx}.ini.bak", game.as_str()));
-        safe_atomic_write(&backup_file, &original)?;
+        if !backup_file.is_file() || !store.has_active_snapshot("graphics_config", &tweak_key)? {
+            safe_atomic_write(&backup_file, &original)?;
+        }
 
-        let patched = patch_ini_section(&original, section, &updates);
         let id = store.record_snapshot(
             "graphics_config",
-            &format!("{}:{idx}", game.as_str()),
+            &tweak_key,
             &path.to_string_lossy(),
-            &format!("{preset:?}"),
+            label,
         )?;
-        safe_atomic_write(path, &patched)?;
+        safe_atomic_write(path, &patch(&original))?;
         last_backup_id = Some(id);
     }
+    Ok(last_backup_id)
+}
+
+/// Applies a safe graphics preset to LoL/TFT (`game.cfg`) or Valorant (`GameUserSettings.ini`).
+/// Always verifies backup succeeds before atomic replacement.
+pub fn apply_graphics_preset(
+    game: GameId,
+    preset: GraphicsPreset,
+    store: &RollbackStore,
+) -> AppResult<ActionResult> {
+    let (section, updates) = preset_ini_updates(game, preset);
+    // A 60 FPS limit would defeat the point of the highest-FPS preset.
+    let frame_cap = (game == GameId::TeamfightTactics && preset == GraphicsPreset::CompetitiveFps)
+        .then(|| raised_frame_cap(read_tft_frame_cap()))
+        .flatten();
+    let last_backup_id = patch_game_configs(game, store, &format!("{preset:?}"), |original| {
+        let patched = patch_ini_section(original, section, &updates);
+        match frame_cap {
+            Some(target) => raise_frame_caps(&patched, target),
+            None => patched,
+        }
+    })?;
 
     Ok(ActionResult {
         ok: true,
         message: format!(
-            "Đã áp dụng preset đồ họa {:?} cho {} ({} file cấu hình, đã backup gốc).",
-            preset,
-            game.display_name(),
-            targets.len()
+            "Đã áp dụng mức \"{}\" cho {} (đã sao lưu file gốc).",
+            match preset {
+                GraphicsPreset::CompetitiveFps => "FPS cao nhất",
+                GraphicsPreset::Balanced => "Cân bằng",
+                GraphicsPreset::Quality => "Hình đẹp",
+            },
+            game.display_name()
         ),
         bytes_freed: None,
         files_removed: None,
@@ -705,6 +830,32 @@ mod tests {
                 assert_eq!(detect_preset(game, &edited), None);
             }
         }
+    }
+
+    #[test]
+    fn raises_only_low_tft_frame_limits() {
+        let sample = "[/Script/TFTSettings.TFTUserSettings]\r\nFrameRateLimit=60.000000\r\nGraphicsSettings=(bPerformanceMode=False,PreferredFrameRateLimit=60.000000,UIScale=0.730000)\r\nVersion=5\r\n";
+        assert_eq!(parse_frame_cap(sample), Some(60));
+        let raised = raise_frame_caps(sample, 120);
+        assert_eq!(raised, sample.replace("60.000000", "120.000000"));
+        assert_eq!(parse_frame_cap(&raised), Some(120));
+
+        for untouched in [
+            "FrameRateLimit=0.000000\n",
+            "FrameRateLimit=144.0",
+            "Other=60\n",
+            "",
+        ] {
+            assert_eq!(raise_frame_caps(untouched, 120), untouched);
+        }
+        assert_eq!(parse_frame_cap("FrameRateLimit=0.000000"), Some(0));
+        assert_eq!(parse_frame_cap("Other=60"), None);
+
+        assert_eq!(raised_cap_for(Some(60), 144), Some(120));
+        assert_eq!(raised_cap_for(Some(60), 60), None);
+        assert_eq!(raised_cap_for(Some(120), 144), None);
+        assert_eq!(raised_cap_for(Some(0), 144), None);
+        assert_eq!(raised_cap_for(None, 144), None);
     }
 
     #[test]

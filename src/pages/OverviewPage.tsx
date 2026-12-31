@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { RefreshCw, RotateCcw, Sparkles } from 'lucide-react';
+import { RefreshCw, RotateCcw, Search, Sparkles, X } from 'lucide-react';
 import {
   Badge,
   Button,
@@ -8,14 +8,22 @@ import {
   Notice,
   PageHeader,
   Section,
+  Switch,
   Table,
 } from '../components/ui';
 import { formatMbToGb, formatPowerPlanLabel } from '../lib/format';
-import { HISTORY_SLOTS, type MetricSample, type SystemMetrics } from '../types';
+import { HISTORY_SLOTS, type GameScan, type MetricSample, type SystemMetrics } from '../types';
 
 interface OverviewPageProps {
   metrics: SystemMetrics | null;
   history: MetricSample[];
+  gameScan: GameScan | null;
+  scanningGames: boolean;
+  showGameNews: boolean;
+  onDismissGameNews: () => void;
+  onScanGames: () => void;
+  onTuneGame: () => void;
+  onGameBoost: (name: string, enabled: boolean) => void;
   adminAction: ReactNode;
   loading: boolean;
   trimming: boolean;
@@ -26,11 +34,12 @@ interface OverviewPageProps {
   onRestoreAll: () => void;
 }
 
-const RIOT_TITLES = [
-  { id: 'valorant', name: 'Valorant', proc: 'VALORANT-Win64-Shipping.exe' },
-  { id: 'teamfight_tactics', name: 'Đấu Trường Chân Lý (TFT)', proc: 'TFTClient-Win64-Shipping.exe' },
-  { id: 'league_of_legends', name: 'Liên Minh Huyền Thoại', proc: 'League of Legends.exe' },
-] as const;
+const SOURCE_NAMES = {
+  riot: 'Riot',
+  steam: 'Steam',
+  epic: 'Epic Games',
+  windows: 'Windows nhận diện',
+} as const;
 
 const CPU_COLOR = '#d4d4d8';
 const RAM_COLOR = 'var(--color-brand-hover)';
@@ -41,6 +50,42 @@ function usageText(percent: number): string {
   return 'text-ink';
 }
 
+/** Greets a new user with what was found, and later announces freshly installed games. */
+function GameNews({ scan, onDismiss }: { scan: GameScan; onDismiss: () => void }) {
+  const names = scan.firstScan ? scan.games.map((g) => g.name) : scan.newGames;
+  const tunable = scan.games.some((g) => g.riotId !== null && names.includes(g.name));
+
+  return (
+    <div role="status" className="flex items-start gap-4 rounded-lg bg-brand p-5 text-white">
+      <div className="min-w-0 flex-1">
+        <p className="font-display text-xl leading-tight font-semibold">
+          {scan.firstScan
+            ? names.length > 0
+              ? `Tìm thấy ${names.length} game trong máy`
+              : 'Chưa thấy game nào trong máy'
+            : `Có ${names.length} game mới cài`}
+        </p>
+        <p className="mt-1">
+          {names.length > 0
+            ? names.join(', ')
+            : 'Khi bạn cài game từ Riot, Steam hoặc Epic, app sẽ tự nhận ra.'}
+        </p>
+        {tunable && (
+          <p className="mt-1 text-[13px]">Game Riot chỉnh được thêm đồ họa ngay trong app.</p>
+        )}
+      </div>
+      <button
+        type="button"
+        onClick={onDismiss}
+        aria-label="Đóng"
+        className="-m-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-md hover:bg-brand-deep focus-visible:outline-white"
+      >
+        <X className="h-4 w-4" aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
+
 /** The whole of physical RAM as one bar: in use, reclaimable cache, free, and the auto-clean mark. */
 function MemoryMap({ metrics }: { metrics: SystemMetrics }) {
   const mem = metrics.memoryBreakdown;
@@ -48,11 +93,11 @@ function MemoryMap({ metrics }: { metrics: SystemMetrics }) {
   const total = Math.max(1, mem.physicalTotalMb);
   const cache = Math.min(mem.standbyCacheMb, mem.physicalAvailableMb);
   const free = Math.max(0, mem.physicalAvailableMb - cache);
-  // Mirrors automation.rs: in a match, smart cooldown never cleans below 80%.
-  const threshold =
-    settings.inGameSmartCooldown && metrics.activeGames.length > 0
-      ? Math.max(80, settings.ramThresholdPercent)
-      : settings.ramThresholdPercent;
+  // Mirrors automation.rs: in a match, smart cooldown waits until less than 1 GB is free.
+  const inMatch = settings.inGameSmartCooldown && metrics.activeGames.length > 0;
+  const threshold = inMatch
+    ? Math.max(0, Math.floor((1 - 1024 / total) * 100))
+    : settings.ramThresholdPercent;
 
   const parts = [
     { label: 'Đang dùng', mb: mem.physicalUsedMb, color: 'bg-brand' },
@@ -69,7 +114,7 @@ function MemoryMap({ metrics }: { metrics: SystemMetrics }) {
             style={{ left: `${threshold}%` }}
           >
             <span className="absolute top-0 right-2 text-xs leading-none whitespace-nowrap text-ink">
-              Tự dọn từ {threshold}%
+              {inMatch ? 'Trong trận, chỉ dọn từ' : 'Tự dọn từ'} {threshold}%
             </span>
           </div>
         )}
@@ -146,6 +191,13 @@ export function OverviewPage({
   onCloseApp,
   onRestoreAll,
   adminAction,
+  gameScan,
+  scanningGames,
+  showGameNews,
+  onDismissGameNews,
+  onScanGames,
+  onTuneGame,
+  onGameBoost,
 }: OverviewPageProps) {
   const [confirmingApp, setConfirmingApp] = useState<string | null>(null);
   const auto = metrics?.automation;
@@ -199,6 +251,8 @@ export function OverviewPage({
           Khôi phục ({snapshotCount})
         </Button>
       </PageHeader>
+
+      {gameScan && showGameNews && <GameNews scan={gameScan} onDismiss={onDismissGameNews} />}
 
       {!metrics && loading ? (
         <div className="h-[380px] animate-pulse rounded-lg bg-panel" />
@@ -299,33 +353,66 @@ export function OverviewPage({
         ))}
       </dl>
 
-      <Section title="Game Riot">
-        <ul>
-          {RIOT_TITLES.map((title) => {
-            const running = metrics?.activeGames.find((g) => g.id === title.id);
-            return (
-              <li
-                key={title.id}
-                className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 border-t border-line py-2.5 first:border-t-0 first:pt-0 last:pb-0"
-              >
-                <div className="min-w-0">
-                  <p className="font-semibold">{title.name}</p>
-                  <p className="font-mono text-xs text-mute">{title.proc}</p>
-                </div>
-                <div className="flex items-center gap-4">
-                  {running && (
-                    <span className="num text-[13px]">
-                      RAM {formatMbToGb(running.memoryMb)}, CPU {running.cpuPercent.toFixed(1)}%
-                    </span>
+      <Section
+        title="Game trong máy"
+        note="App tự tăng tốc khi bạn mở các game này và hoàn tác khi thoát. Game mới cài sẽ được thêm tự động."
+        actions={
+          <Button onClick={onScanGames} disabled={scanningGames}>
+            <Search
+              className={`h-4 w-4 ${scanningGames ? 'animate-pulse' : ''}`}
+              aria-hidden="true"
+            />
+            {scanningGames ? 'Đang quét...' : 'Quét lại'}
+          </Button>
+        }
+      >
+        {!gameScan ? (
+          <div className="h-24 animate-pulse rounded-md bg-raised" />
+        ) : gameScan.games.length === 0 ? (
+          <Empty>Chưa thấy game nào. Cài xong game mới thì bấm Quét lại.</Empty>
+        ) : (
+          <ul>
+            {gameScan.games.map((game) => {
+              const running = metrics?.activeGames.find((g) => g.name === game.name);
+              return (
+                <li
+                  key={game.installDir}
+                  className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 border-t border-line py-2.5 first:border-t-0 first:pt-0 last:pb-0"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="font-semibold">{game.name}</p>
+                      {running && <Badge tone="ok">Đang chạy</Badge>}
+                    </div>
+                    <p className="text-[13px] text-mute">
+                      {SOURCE_NAMES[game.source]}
+                      {running &&
+                        `, RAM ${formatMbToGb(running.memoryMb)}, CPU ${running.cpuPercent.toFixed(1)}%`}
+                    </p>
+                  </div>
+                  {game.riotId ? (
+                    <Button size="sm" onClick={onTuneGame} aria-label={`Chỉnh đồ họa ${game.name}`}>
+                      Chỉnh đồ họa
+                    </Button>
+                  ) : (
+                    <div className="flex items-center gap-3">
+                      <span
+                        className={`text-[13px] font-semibold ${game.boost ? 'text-ok' : 'text-mute'}`}
+                      >
+                        {game.boost ? 'Tự tăng tốc' : 'Không tăng tốc'}
+                      </span>
+                      <Switch
+                        label={`Tự tăng tốc khi chơi ${game.name}`}
+                        checked={game.boost}
+                        onChange={(enabled) => onGameBoost(game.name, enabled)}
+                      />
+                    </div>
                   )}
-                  <Badge tone={running ? 'ok' : 'neutral'}>
-                    {running ? 'Đang chạy' : 'Chưa mở'}
-                  </Badge>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
+                </li>
+              );
+            })}
+          </ul>
+        )}
       </Section>
 
       <Section

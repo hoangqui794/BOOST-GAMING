@@ -4,7 +4,8 @@ export type PowerPlanMode = 'balanced' | 'high_performance' | 'power_saver';
 export type GraphicsPreset = 'competitive_fps' | 'balanced' | 'quality';
 
 export interface DetectedGame {
-  id: GameId;
+  /** Null for games outside Riot's. */
+  id: GameId | null;
   name: string;
   processName: string;
   pid: number;
@@ -147,6 +148,10 @@ export interface GraphicsOverview {
   valorantPreset: GraphicsPreset | null;
   leaguePreset: GraphicsPreset | null;
   tftPreset: GraphicsPreset | null;
+  /** FPS limit saved by TFT; 0 means unlimited. */
+  tftFpsCap: number | null;
+  /** Set when that limit wastes a faster display: the value the app would raise it to. */
+  tftFpsCapTarget: number | null;
 }
 
 export interface RollbackEntry {
@@ -214,7 +219,79 @@ export interface IpcError {
   message: string;
 }
 
-export type NavTab = 'overview' | 'network' | 'graphics' | 'optimizer' | 'security';
+export interface InstalledGame {
+  name: string;
+  source: 'riot' | 'steam' | 'epic' | 'windows';
+  /** Set only for games the app can tune. */
+  riotId: GameId | null;
+  installDir: string;
+  /** Whether playing it triggers Auto-Boost. */
+  boost: boolean;
+}
+
+export interface GameScan {
+  games: InstalledGame[];
+  /** True the first time the app ever looks, right after it was installed. */
+  firstScan: boolean;
+  /** Names that were not there at the previous scan. */
+  newGames: string[];
+}
+
+/** Work that Windows only allows for administrators; survives a restart with those rights. */
+export type AdminAction =
+  | { kind: 'dns'; preset: DnsPreset }
+  | { kind: 'qos'; enabled: boolean }
+  | { kind: 'low_latency'; enabled: boolean }
+  | { kind: 'service'; id: SafeServiceId; running: boolean }
+  | { kind: 'restore_all' };
+
+export type Bottleneck = 'ram' | 'heat' | 'fps_cap' | 'gpu_power' | 'gpu' | 'cpu' | 'none';
+
+export interface GpuSample {
+  usagePercent: number | null;
+  temperatureC: number | null;
+  powerW: number | null;
+  powerLimitW: number | null;
+  powerMaxW: number | null;
+  powerLimited: boolean;
+  heatLimited: boolean;
+}
+
+/** One play session. GPU fields are null when no NVIDIA sensor was available. */
+export interface PerfSession {
+  id: number;
+  game: string;
+  startedAtUnix: number;
+  durationSecs: number;
+  cpuAvg: number;
+  ramFreeMinMb: number;
+  gpuAvg: number | null;
+  gpuTempMax: number | null;
+  gpuPowerLimitW: number | null;
+  gpuPowerMaxW: number | null;
+  powerLimitedShare: number;
+  heatLimitedShare: number;
+  fpsCap: number | null;
+  fpsCapLow: boolean;
+  fpsSeen: number | null;
+  bottleneck: Bottleneck;
+}
+
+export interface PerfReport {
+  live: PerfSession | null;
+  liveGpu: GpuSample | null;
+  liveCpuPercent: number | null;
+  liveRamFreeMb: number | null;
+  sessions: PerfSession[];
+}
+
+export type NavTab =
+  | 'overview'
+  | 'performance'
+  | 'network'
+  | 'graphics'
+  | 'optimizer'
+  | 'security';
 export type OptimizerView = 'auto' | 'cleaner' | 'startup' | 'services' | 'commands';
 
 /** How many CPU/RAM samples the overview chart keeps (one every 5 s while visible). */

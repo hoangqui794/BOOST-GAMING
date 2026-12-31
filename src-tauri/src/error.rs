@@ -14,7 +14,7 @@ pub enum AppError {
     #[error("Game đang chạy. Hãy thoát game rồi áp dụng lại.")]
     GameRunning,
 
-    #[error("Cần quyền Admin. Bấm \"Mở lại bằng quyền Admin\" rồi thử lại.")]
+    #[error("Việc này cần quyền Admin.")]
     ElevationRequired,
 
     #[error("Bạn chưa cho phép quyền Admin nên app vẫn chạy như cũ.")]

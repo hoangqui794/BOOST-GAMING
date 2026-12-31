@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState } from 'react';
 import { Check, Gauge, LoaderCircle, Pause, Play, RefreshCw } from 'lucide-react';
 import {
   Badge,
@@ -20,7 +20,6 @@ interface NetworkPageProps {
   benchmarks: PingBenchmarkResult[];
   benchmarking: boolean;
   isElevated: boolean;
-  adminAction: ReactNode;
   tweaksStatus: NetworkTweaksStatus | null;
   onRunBenchmark: () => void;
   onFlushDns: () => void;
@@ -78,7 +77,6 @@ export function NetworkPage({
   benchmarks,
   benchmarking,
   isElevated,
-  adminAction,
   tweaksStatus,
   onRunBenchmark,
   onFlushDns,
@@ -257,10 +255,13 @@ export function NetworkPage({
 
       <Section
         title="Máy chủ DNS"
-        note="Đo tốc độ không cần quyền Admin. Áp dụng DNS mới thì cần."
+        note={
+          isElevated
+            ? 'Chọn máy chủ nhanh nhất rồi bấm Áp dụng.'
+            : 'Khi bấm Áp dụng, Windows sẽ hỏi quyền Admin. Chọn Yes, app mở lại và đổi DNS giúp bạn.'
+        }
         actions={
           <>
-            {adminAction}
             <Button variant="primary" onClick={onRunBenchmark} disabled={benchmarking}>
               <Gauge className={`h-4 w-4 ${benchmarking ? 'animate-pulse' : ''}`} aria-hidden="true" />
               {benchmarking ? 'Đang đo...' : benchmarks.length ? 'Đo lại' : 'Đo tốc độ DNS'}
@@ -338,7 +339,14 @@ export function NetworkPage({
         </Table>
       </Section>
 
-      <Section title="Giảm trễ gói tin" actions={adminAction}>
+      <Section
+        title="Giảm trễ gói tin"
+        note={
+          isElevated
+            ? undefined
+            : 'Khi gạt công tắc, Windows sẽ hỏi quyền Admin. Chọn Yes, app mở lại và làm tiếp giúp bạn.'
+        }
+      >
         {tweakFailure && (
           <div className="mb-4">
             <Notice tone="bad">Chưa thay đổi được. {tweakFailure}</Notice>

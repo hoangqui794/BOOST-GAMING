@@ -20,6 +20,8 @@ pub enum SystemBinary {
     NetSh,
     Sc,
     PowerShellReadOnly,
+    /// Read-only sensor queries; installed by the NVIDIA driver, absent on other GPUs.
+    NvidiaSmi,
 }
 
 impl SystemBinary {
@@ -34,6 +36,7 @@ impl SystemBinary {
             Self::NetSh => r"System32\netsh.exe",
             Self::Sc => r"System32\sc.exe",
             Self::PowerShellReadOnly => r"System32\WindowsPowerShell\v1.0\powershell.exe",
+            Self::NvidiaSmi => r"System32\nvidia-smi.exe",
         };
         sys_root.join(rel)
     }

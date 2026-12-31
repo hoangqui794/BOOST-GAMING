@@ -5,7 +5,7 @@ RiotBoost is an open-source desktop utility that interacts with Windows settings
 ## Core Security Guarantees
 
 1. **Scoped `unsafe` Rust (`#![deny(unsafe_code)]`)**
-   - `unsafe` is denied crate-wide (`src-tauri/src/lib.rs`, `src-tauri/src/main.rs`), except isolated, audited Win32 FFI helpers: `SetProcessWorkingSetSize` and read-only `K32GetPerformanceInfo` in `src-tauri/src/ram.rs` (only non-protected PIDs filtered by `whitelist.rs`), and `SHQueryRecycleBinW` / `SHEmptyRecycleBinW` in `src-tauri/src/cleaner.rs` (explicit confirmation required), and `ShellExecuteW` in `src-tauri/src/elevation.rs` (restarts RiotBoost's own executable through the Windows UAC prompt; takes no input from the frontend).
+   - `unsafe` is denied crate-wide (`src-tauri/src/lib.rs`, `src-tauri/src/main.rs`), except isolated, audited Win32 FFI helpers: `SetProcessWorkingSetSize` and read-only `K32GetPerformanceInfo` in `src-tauri/src/ram.rs` (only non-protected PIDs filtered by `whitelist.rs`), and `SHQueryRecycleBinW` / `SHEmptyRecycleBinW` in `src-tauri/src/cleaner.rs` (explicit confirmation required), and `ShellExecuteW` in `src-tauri/src/elevation.rs` (restarts RiotBoost's own executable through the Windows UAC prompt; the only data it carries over is a value of the closed `AdminAction` enum).
    - Windows service controls in `src-tauri/src/services.rs` accept strictly the 7-item `SafeServiceId` allow-list via `sc.exe` — impossible to pause or stop `vgc`, `WinDefend`, `Dhcp`, or core OS services.
 2. **Strict Tauri 2 Least-Privilege Capabilities**
    - `withGlobalTauri: false` prevents exposing Tauri internals to `window`.
@@ -19,7 +19,8 @@ RiotBoost is an open-source desktop utility that interacts with Windows settings
    - `src-tauri/src/whitelist.rs` defines a compile-time `const` blacklist of protected processes (`vgc.exe`, `vgtray.exe`, `vgk.sys`, `RiotClientServices.exe`, `VALORANT-Win64-Shipping.exe`, `League of Legends.exe`, critical Windows services).
    - No DLL injection, no DirectX/Vulkan hooks, no memory reading/writing, no unsigned kernel drivers.
 5. **Path Traversal & Symlink Protection**
-   - Config editing (`game.cfg` for LoL/TFT, `GameUserSettings.ini` for Valorant) only accepts allow-listed graphics keys, validates numeric/boolean bounds, verifies the target game is **not running**, creates an atomic backup in `%LOCALAPPDATA%\RiotBoost\`, and writes via temp file + atomic replace.
+   - Config editing (`game.cfg` for LoL, `GameUserSettings.ini` for Valorant/TFT) only accepts allow-listed graphics keys and TFT's own FPS limit, validates numeric/boolean bounds, verifies the target game is **not running**, creates an atomic backup in `%LOCALAPPDATA%\RiotBoost\`, and writes via temp file + atomic replace.
+   - Performance recording (`src-tauri/src/perf.rs`) reads only system-wide CPU/RAM and NVIDIA driver sensors (`System32\nvidia-smi.exe`, fixed read-only arguments). It never reads the game process, and results stay in the local SQLite database.
    - Temp cleaner checks strict canonical parent containment and skips symlinks/reparse points.
 6. **Parameterized SQLite Queries Only**
    - Every database query in `rollback.rs` uses bound parameters (`params![]`), eliminating SQL injection.

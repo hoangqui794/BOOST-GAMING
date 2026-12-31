@@ -6,6 +6,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::error::{AppError, AppResult};
 use crate::models::RollbackEntry;
+use crate::perf::{find_bottleneck, Bottleneck, PerfSession};
 
 /// Thread-safe SQLite store for atomic rollback snapshots and transparent local audit logs.
 /// Every query strictly uses bound parameters (`params![]`) to prevent SQL injection.
@@ -56,12 +57,29 @@ impl RollbackStore {
              CREATE TABLE IF NOT EXISTS app_settings (
                  key TEXT PRIMARY KEY,
                  value TEXT NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS perf_sessions (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 game TEXT NOT NULL,
+                 started_at_unix INTEGER NOT NULL,
+                 duration_secs INTEGER NOT NULL,
+                 cpu_avg REAL NOT NULL,
+                 ram_free_min_mb INTEGER NOT NULL,
+                 gpu_avg REAL,
+                 gpu_temp_max REAL,
+                 gpu_power_limit_w REAL,
+                 gpu_power_max_w REAL,
+                 power_limited_share REAL NOT NULL,
+                 heat_limited_share REAL NOT NULL,
+                 fps_cap INTEGER,
+                 fps_cap_low INTEGER NOT NULL,
+                 fps_seen INTEGER
              );",
         )?;
         Ok(())
     }
 
-    fn now_unix() -> i64 {
+    pub fn now_unix() -> i64 {
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs() as i64)
@@ -120,6 +138,87 @@ impl RollbackStore {
             items.push(row?);
         }
         Ok(items)
+    }
+
+    /// True when an unrestored snapshot already protects this value, so the first backup must stay.
+    pub fn has_active_snapshot(&self, category: &str, tweak_key: &str) -> AppResult<bool> {
+        let conn = self.conn.lock().map_err(|_| AppError::StateLock)?;
+        Ok(conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM rollback_entries
+             WHERE active = 1 AND category = ?1 AND tweak_key = ?2)",
+            params![category, tweak_key],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub fn insert_perf_session(&self, s: &PerfSession) -> AppResult<i64> {
+        let conn = self.conn.lock().map_err(|_| AppError::StateLock)?;
+        conn.execute(
+            "INSERT INTO perf_sessions (game, started_at_unix, duration_secs, cpu_avg,
+                 ram_free_min_mb, gpu_avg, gpu_temp_max, gpu_power_limit_w, gpu_power_max_w,
+                 power_limited_share, heat_limited_share, fps_cap, fps_cap_low, fps_seen)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+            params![
+                s.game,
+                s.started_at_unix,
+                s.duration_secs,
+                s.cpu_avg,
+                i64::try_from(s.ram_free_min_mb).unwrap_or(i64::MAX),
+                s.gpu_avg,
+                s.gpu_temp_max,
+                s.gpu_power_limit_w,
+                s.gpu_power_max_w,
+                s.power_limited_share,
+                s.heat_limited_share,
+                s.fps_cap,
+                s.fps_cap_low,
+                s.fps_seen,
+            ],
+        )?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    /// Newest first, limited to what the comparison table shows.
+    pub fn list_perf_sessions(&self) -> AppResult<Vec<PerfSession>> {
+        let conn = self.conn.lock().map_err(|_| AppError::StateLock)?;
+        let mut stmt = conn.prepare(
+            "SELECT id, game, started_at_unix, duration_secs, cpu_avg, ram_free_min_mb, gpu_avg,
+                 gpu_temp_max, gpu_power_limit_w, gpu_power_max_w, power_limited_share,
+                 heat_limited_share, fps_cap, fps_cap_low, fps_seen
+             FROM perf_sessions ORDER BY id DESC LIMIT 20",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let mut session = PerfSession {
+                id: row.get(0)?,
+                game: row.get(1)?,
+                started_at_unix: row.get(2)?,
+                duration_secs: row.get(3)?,
+                cpu_avg: row.get(4)?,
+                ram_free_min_mb: row.get::<_, i64>(5)?.max(0) as u64,
+                gpu_avg: row.get(6)?,
+                gpu_temp_max: row.get(7)?,
+                gpu_power_limit_w: row.get(8)?,
+                gpu_power_max_w: row.get(9)?,
+                power_limited_share: row.get(10)?,
+                heat_limited_share: row.get(11)?,
+                fps_cap: row.get(12)?,
+                fps_cap_low: row.get(13)?,
+                fps_seen: row.get(14)?,
+                bottleneck: Bottleneck::None,
+            };
+            session.bottleneck = find_bottleneck(&session);
+            Ok(session)
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn set_perf_session_fps(&self, id: i64, fps: Option<u32>) -> AppResult<()> {
+        let conn = self.conn.lock().map_err(|_| AppError::StateLock)?;
+        conn.execute(
+            "UPDATE perf_sessions SET fps_seen = ?2 WHERE id = ?1",
+            params![id, fps],
+        )?;
+        Ok(())
     }
 
     pub fn mark_restored(&self, id: i64) -> AppResult<()> {
@@ -226,6 +325,54 @@ mod tests {
             .expect("insert payload");
         assert!(id > 0);
         assert_eq!(store.list_active().expect("table intact").len(), 1);
+    }
+
+    #[test]
+    fn keeps_first_backup_marker_until_restored() {
+        let store = RollbackStore::open_in_memory().expect("in-memory db");
+        let key = "teamfight_tactics:0";
+        assert!(!store.has_active_snapshot("graphics_config", key).unwrap());
+        let id = store
+            .record_snapshot("graphics_config", key, "path", "x")
+            .expect("snapshot");
+        assert!(store.has_active_snapshot("graphics_config", key).unwrap());
+        store.mark_restored(id).expect("restored");
+        assert!(!store.has_active_snapshot("graphics_config", key).unwrap());
+    }
+
+    #[test]
+    fn stores_perf_sessions_newest_first_with_player_fps() {
+        let store = RollbackStore::open_in_memory().expect("in-memory db");
+        let mut session = PerfSession {
+            id: 0,
+            game: "teamfight_tactics".into(),
+            started_at_unix: 100,
+            duration_secs: 600,
+            cpu_avg: 30.0,
+            ram_free_min_mb: 4000,
+            gpu_avg: Some(55.0),
+            gpu_temp_max: Some(72.0),
+            gpu_power_limit_w: Some(45.0),
+            gpu_power_max_w: Some(75.0),
+            power_limited_share: 1.0,
+            heat_limited_share: 0.0,
+            fps_cap: Some(60),
+            fps_cap_low: true,
+            fps_seen: None,
+            bottleneck: Bottleneck::None,
+        };
+        let first = store.insert_perf_session(&session).expect("insert");
+        session.gpu_avg = None;
+        session.fps_cap = None;
+        session.fps_cap_low = false;
+        store.insert_perf_session(&session).expect("insert");
+        store.set_perf_session_fps(first, Some(118)).expect("fps");
+
+        let rows = store.list_perf_sessions().expect("list");
+        assert_eq!(rows.len(), 2);
+        assert_eq!((rows[0].gpu_avg, rows[0].fps_seen), (None, None));
+        assert_eq!(rows[1].fps_seen, Some(118));
+        assert_eq!(rows[1].bottleneck, Bottleneck::FpsCap);
     }
 
     #[test]

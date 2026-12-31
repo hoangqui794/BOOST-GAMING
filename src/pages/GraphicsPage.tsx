@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Check, LoaderCircle } from 'lucide-react';
 import {
   Badge,
@@ -15,6 +15,8 @@ import type { GameId, GraphicsOverview, GraphicsPreset } from '../types';
 
 interface GraphicsPageProps {
   overview: GraphicsOverview | null;
+  /** The "raise TFT's FPS limit" notice, when it applies. */
+  fpsCapNotice: ReactNode;
   loading: boolean;
   onToggleGameMode: (enabled: boolean) => void;
   onToggleTransparency: (enabled: boolean) => void;
@@ -35,6 +37,7 @@ const PRESET_LABELS: Array<{ id: GraphicsPreset; label: string; desc: string }> 
 
 export function GraphicsPage({
   overview,
+  fpsCapNotice,
   loading,
   onToggleGameMode,
   onToggleTransparency,
@@ -52,7 +55,7 @@ export function GraphicsPage({
     if (message) setFailure({ game, message });
   };
 
-  const games: Array<{
+  const allGames: Array<{
     id: GameId;
     title: string;
     file: string;
@@ -90,12 +93,18 @@ export function GraphicsPage({
     },
   ];
 
+  // Hide games that are not on this PC, unless that would leave nothing to show.
+  const installed = allGames.filter((g) => g.exeFound || g.configFound);
+  const games = installed.length > 0 ? installed : allGames;
+
   return (
     <div className="space-y-5">
       <PageHeader
         title="Đồ họa game"
         note="Card đồ họa, tần số quét và mức đồ họa cho từng game."
       />
+
+      {fpsCapNotice}
 
       <Section title="Card đồ họa và màn hình">
         {loading && !overview ? (
@@ -146,7 +155,11 @@ export function GraphicsPage({
         title="Thiết lập theo game"
         note="Chỉ chỉnh các mục có sẵn trong menu game, không ReShade, không hook. File gốc được sao lưu tự động; đang mở game thì app sẽ từ chối sửa."
       >
-        <div className="grid gap-x-5 gap-y-6 min-[860px]:grid-cols-2 min-[1100px]:grid-cols-3">
+        <div
+          className={`grid gap-x-5 gap-y-6 min-[860px]:grid-cols-2 ${
+            games.length > 2 ? 'min-[1100px]:grid-cols-3' : ''
+          }`}
+        >
           {games.map((game) => (
             <div key={game.id} className="flex flex-col">
               <div className="flex flex-col items-start gap-1.5">
@@ -222,7 +235,7 @@ export function GraphicsPage({
           ))}
         </div>
         <p className="mt-4 text-[13px] text-mute">
-          Gán GPU rời có ích cho laptop hai card: Windows sẽ luôn dùng NVIDIA/AMD khi chạy game Riot.
+          Gán GPU rời có ích cho laptop hai card: Windows sẽ luôn dùng NVIDIA/AMD khi chạy game này.
         </p>
       </Section>
 

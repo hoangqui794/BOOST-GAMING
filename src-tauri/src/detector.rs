@@ -1,8 +1,10 @@
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::Mutex;
-use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
+use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
 use crate::error::{AppError, AppResult};
+use crate::games::{is_inside, WatchedGame};
 use crate::models::{DetectedGame, GameId, ProcessSummary};
 use crate::security::is_safe_process_name;
 use crate::whitelist::{is_gpu_accel_hint, is_protected_process};
@@ -17,6 +19,110 @@ pub struct MonitorSnapshot {
 
 pub struct ProcessMonitor {
     sys: Mutex<System>,
+    /// Installed games outside Riot's; Riot's own are recognised by process name.
+    watched_games: Mutex<Vec<WatchedGame>>,
+}
+
+const RIOT_GAMES: [GameId; 3] = [
+    GameId::Valorant,
+    GameId::TeamfightTactics,
+    GameId::LeagueOfLegends,
+];
+
+/// Launchers and helpers idle well below this; actual games do not.
+const MIN_GAME_MEMORY_MB: u64 = 100;
+
+/// Programs shipped inside a game's folder that may outlive the game itself.
+fn is_helper_process(lower_name: &str) -> bool {
+    [
+        "launcher",
+        "crash",
+        "setup",
+        "unins",
+        "redist",
+        "update",
+        "easyanticheat",
+        "beservice",
+        "eadesktop",
+    ]
+    .iter()
+    .any(|part| lower_name.contains(part))
+}
+
+struct RunningProcess<'a> {
+    pid: u32,
+    name: &'a str,
+    exe: Option<&'a Path>,
+    memory_mb: u64,
+    cpu_percent: f32,
+}
+
+/// The boosted game this process belongs to, if any.
+fn watched_owner<'a>(exe: Option<&Path>, watched: &'a [WatchedGame]) -> Option<&'a WatchedGame> {
+    let exe = exe?;
+    watched
+        .iter()
+        .find(|game| game.boost && is_inside(exe, &game.dir))
+}
+
+/// Lists running games: Riot's first, then others by memory, one entry per game.
+fn find_running_games<'a>(
+    processes: impl Iterator<Item = RunningProcess<'a>>,
+    watched: &[WatchedGame],
+) -> Vec<DetectedGame> {
+    let mut games: Vec<DetectedGame> = Vec::new();
+    for process in processes {
+        let lower = process.name.to_ascii_lowercase();
+        let riot = RIOT_GAMES
+            .into_iter()
+            .find(|id| id.process_name().eq_ignore_ascii_case(process.name));
+        let name = match riot {
+            Some(id) => id.display_name().to_string(),
+            None => {
+                if process.memory_mb < MIN_GAME_MEMORY_MB || is_helper_process(&lower) {
+                    continue;
+                }
+                match watched_owner(process.exe, watched) {
+                    Some(game) => game.name.clone(),
+                    None => continue,
+                }
+            }
+        };
+        let found = DetectedGame {
+            id: riot,
+            name,
+            process_name: process.name.to_string(),
+            pid: process.pid,
+            memory_mb: process.memory_mb,
+            cpu_percent: process.cpu_percent,
+        };
+        // Some games run several processes; the largest one is the game proper.
+        match games.iter_mut().find(|game| game.name == found.name) {
+            Some(kept) if kept.memory_mb < found.memory_mb => *kept = found,
+            Some(_) => {}
+            None => games.push(found),
+        }
+    }
+    games.sort_by_key(|game| (game.id.is_none(), std::cmp::Reverse(game.memory_mb)));
+    games
+}
+
+fn running_games(sys: &System, watched: &[WatchedGame]) -> Vec<DetectedGame> {
+    let names: Vec<_> = sys
+        .processes()
+        .iter()
+        .map(|(pid, process)| (pid, process, process.name().to_string_lossy()))
+        .collect();
+    find_running_games(
+        names.iter().map(|(pid, process, name)| RunningProcess {
+            pid: pid.as_u32(),
+            name,
+            exe: process.exe(),
+            memory_mb: process.memory() / (1024 * 1024),
+            cpu_percent: process.cpu_usage(),
+        }),
+        watched,
+    )
 }
 
 impl ProcessMonitor {
@@ -25,24 +131,43 @@ impl ProcessMonitor {
         sys.refresh_cpu_usage();
         Self {
             sys: Mutex::new(sys),
+            watched_games: Mutex::default(),
         }
     }
 
+    pub fn set_watched_games(&self, games: Vec<WatchedGame>) {
+        if let Ok(mut guard) = self.watched_games.lock() {
+            *guard = games;
+        }
+    }
+
+    fn watched_games(&self) -> AppResult<Vec<WatchedGame>> {
+        Ok(self
+            .watched_games
+            .lock()
+            .map_err(|_| AppError::StateLock)?
+            .clone())
+    }
+
     pub fn snapshot(&self) -> AppResult<MonitorSnapshot> {
+        let watched = self.watched_games()?;
         let mut sys = self.sys.lock().map_err(|_| AppError::StateLock)?;
         sys.refresh_cpu_usage();
         sys.refresh_memory();
         sys.refresh_processes_specifics(
             ProcessesToUpdate::All,
             true,
-            ProcessRefreshKind::everything(),
+            ProcessRefreshKind::nothing()
+                .with_cpu()
+                .with_memory()
+                .with_exe(UpdateKind::OnlyIfNotSet),
         );
 
         let cpu_usage = sys.global_cpu_usage();
         let total_mem_mb = sys.total_memory() / (1024 * 1024);
         let used_mem_mb = sys.used_memory() / (1024 * 1024);
 
-        let mut active_games = Vec::new();
+        let active_games = running_games(&sys, &watched);
         let mut grouped: BTreeMap<String, ProcessSummary> = BTreeMap::new();
 
         for (pid, proc_info) in sys.processes() {
@@ -51,37 +176,8 @@ impl ProcessMonitor {
             let memory_mb = proc_info.memory() / (1024 * 1024);
             let cpu_percent = proc_info.cpu_usage();
 
-            if lower == GameId::Valorant.process_name().to_ascii_lowercase() {
-                active_games.push(DetectedGame {
-                    id: GameId::Valorant,
-                    name: GameId::Valorant.display_name().to_string(),
-                    process_name: name.clone(),
-                    pid: pid.as_u32(),
-                    memory_mb,
-                    cpu_percent,
-                });
-            } else if lower == GameId::TeamfightTactics.process_name().to_ascii_lowercase() {
-                active_games.push(DetectedGame {
-                    id: GameId::TeamfightTactics,
-                    name: GameId::TeamfightTactics.display_name().to_string(),
-                    process_name: name.clone(),
-                    pid: pid.as_u32(),
-                    memory_mb,
-                    cpu_percent,
-                });
-            } else if lower == GameId::LeagueOfLegends.process_name().to_ascii_lowercase() {
-                active_games.push(DetectedGame {
-                    id: GameId::LeagueOfLegends,
-                    name: GameId::LeagueOfLegends.display_name().to_string(),
-                    process_name: name.clone(),
-                    pid: pid.as_u32(),
-                    memory_mb,
-                    cpu_percent,
-                });
-            }
-
-            let protected = is_protected_process(&name);
-            if protected {
+            // A game being played is not a background app to close.
+            if is_protected_process(&name) || watched_owner(proc_info.exe(), &watched).is_some() {
                 continue;
             }
             let gpu_hint = is_gpu_accel_hint(&name);
@@ -125,51 +221,16 @@ impl ProcessMonitor {
     }
 
     pub fn detect_active_games(&self) -> AppResult<Vec<DetectedGame>> {
+        let watched = self.watched_games()?;
         let mut sys = self.sys.lock().map_err(|_| AppError::StateLock)?;
         sys.refresh_processes_specifics(
             ProcessesToUpdate::All,
             true,
-            ProcessRefreshKind::everything().without_cpu(),
+            ProcessRefreshKind::nothing()
+                .with_memory()
+                .with_exe(UpdateKind::OnlyIfNotSet),
         );
-        let val_name = GameId::Valorant.process_name().to_ascii_lowercase();
-        let tft_name = GameId::TeamfightTactics.process_name().to_ascii_lowercase();
-        let lol_name = GameId::LeagueOfLegends.process_name().to_ascii_lowercase();
-        let mut games = Vec::new();
-
-        for (pid, proc_info) in sys.processes() {
-            let name = proc_info.name().to_string_lossy().to_string();
-            let lower = name.to_ascii_lowercase();
-            let memory_mb = proc_info.memory() / (1024 * 1024);
-            if lower == val_name {
-                games.push(DetectedGame {
-                    id: GameId::Valorant,
-                    name: GameId::Valorant.display_name().to_string(),
-                    process_name: name,
-                    pid: pid.as_u32(),
-                    memory_mb,
-                    cpu_percent: 0.0,
-                });
-            } else if lower == tft_name {
-                games.push(DetectedGame {
-                    id: GameId::TeamfightTactics,
-                    name: GameId::TeamfightTactics.display_name().to_string(),
-                    process_name: name,
-                    pid: pid.as_u32(),
-                    memory_mb,
-                    cpu_percent: 0.0,
-                });
-            } else if lower == lol_name {
-                games.push(DetectedGame {
-                    id: GameId::LeagueOfLegends,
-                    name: GameId::LeagueOfLegends.display_name().to_string(),
-                    process_name: name,
-                    pid: pid.as_u32(),
-                    memory_mb,
-                    cpu_percent: 0.0,
-                });
-            }
-        }
-        Ok(games)
+        Ok(running_games(&sys, &watched))
     }
 
     pub fn memory_usage_snapshot(&self) -> AppResult<(u64, u64, f32)> {
@@ -186,13 +247,17 @@ impl ProcessMonitor {
     }
 
     /// Returns PIDs eligible for safe working-set trimming.
-    /// Strictly excludes protected Riot/Vanguard/Windows processes and RiotBoost itself.
+    /// Strictly excludes protected Riot/Vanguard/Windows processes, installed games and
+    /// RiotBoost itself.
     pub fn list_trimmable_pids(&self, min_memory_mb: u64) -> AppResult<Vec<u32>> {
+        let watched = self.watched_games()?;
         let mut sys = self.sys.lock().map_err(|_| AppError::StateLock)?;
         sys.refresh_processes_specifics(
             ProcessesToUpdate::All,
             true,
-            ProcessRefreshKind::everything().without_cpu(),
+            ProcessRefreshKind::nothing()
+                .with_memory()
+                .with_exe(UpdateKind::OnlyIfNotSet),
         );
         let self_pid = std::process::id();
         let mut pids = Vec::new();
@@ -203,6 +268,12 @@ impl ProcessMonitor {
             }
             let name = proc_info.name().to_string_lossy();
             if is_protected_process(&name) {
+                continue;
+            }
+            let is_game = proc_info
+                .exe()
+                .is_some_and(|exe| watched.iter().any(|game| is_inside(exe, &game.dir)));
+            if is_game {
                 continue;
             }
             let memory_mb = proc_info.memory() / (1024 * 1024);
@@ -232,7 +303,7 @@ impl ProcessMonitor {
         sys.refresh_processes_specifics(
             ProcessesToUpdate::All,
             true,
-            ProcessRefreshKind::everything().without_cpu(),
+            ProcessRefreshKind::nothing().with_memory(),
         );
 
         let mut killed = 0usize;
@@ -258,7 +329,7 @@ impl ProcessMonitor {
         sys.refresh_processes_specifics(
             ProcessesToUpdate::All,
             true,
-            ProcessRefreshKind::everything().without_cpu(),
+            ProcessRefreshKind::nothing().with_memory(),
         );
         let target = game.process_name().to_ascii_lowercase();
         let found = sys.processes().values().any(|p| {
@@ -272,5 +343,71 @@ impl ProcessMonitor {
 impl Default for ProcessMonitor {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn recognises_any_installed_game_by_its_folder() {
+        let watched = [
+            WatchedGame {
+                name: "Goose Goose Duck".into(),
+                dir: PathBuf::from(r"C:\Steam\common\Goose Goose Duck"),
+                boost: true,
+            },
+            WatchedGame {
+                name: "Muted".into(),
+                dir: PathBuf::from(r"C:\Steam\common\Muted"),
+                boost: false,
+            },
+        ];
+        let process = |pid, name, exe, memory_mb| RunningProcess {
+            pid,
+            name,
+            exe: Some(Path::new(exe)),
+            memory_mb,
+            cpu_percent: 0.0,
+        };
+        let dir = r"C:\Steam\common\Goose Goose Duck";
+        let paths = [
+            format!(r"{dir}\GGDLauncher.exe"),
+            format!(r"{dir}\UnityCrashHandler64.exe"),
+            format!(r"{dir}\bin\worker.exe"),
+            format!(r"{dir}\Goose Goose Duck.exe"),
+        ];
+        let find = |list: Vec<RunningProcess>| -> Vec<(String, u32)> {
+            find_running_games(list.into_iter(), &watched)
+                .into_iter()
+                .map(|game| (game.name, game.pid))
+                .collect()
+        };
+
+        // Launcher, crash handler, tiny helper, muted game and unrelated app are not games.
+        assert!(find(vec![
+            process(1, "GGDLauncher.exe", paths[0].as_str(), 300),
+            process(2, "UnityCrashHandler64.exe", paths[1].as_str(), 300),
+            process(3, "worker.exe", paths[2].as_str(), 20),
+            process(4, "Muted.exe", r"C:\Steam\common\Muted\Muted.exe", 900),
+            process(5, "chrome.exe", r"C:\Chrome\chrome.exe", 900),
+        ])
+        .is_empty());
+
+        // One entry per game (its largest process), with Riot games listed first.
+        let found = find(vec![
+            process(6, "worker.exe", paths[2].as_str(), 150),
+            process(7, "Goose Goose Duck.exe", paths[3].as_str(), 1500),
+            process(8, "valorant-win64-shipping.exe", r"C:\x.exe", 50),
+        ]);
+        assert_eq!(
+            found,
+            [
+                ("Valorant".to_string(), 8),
+                ("Goose Goose Duck".to_string(), 7)
+            ]
+        );
     }
 }

@@ -41,6 +41,8 @@ interface OptimizerPageProps {
   safeServices: SafeServiceInfo[];
   isElevated: boolean;
   adminAction: ReactNode;
+  alwaysAdmin: boolean;
+  onAlwaysAdmin: (enabled: boolean) => void;
   onSwitchPowerPlan: (mode: PowerPlanMode) => void;
   onTrimRam: () => void;
   onUpdateAutomation: (settings: AutomationSettings) => void;
@@ -91,6 +93,8 @@ export function OptimizerPage({
   safeServices,
   isElevated,
   adminAction,
+  alwaysAdmin,
+  onAlwaysAdmin,
   onSwitchPowerPlan,
   onTrimRam,
   onUpdateAutomation,
@@ -184,9 +188,27 @@ export function OptimizerPage({
           </Section>
         ))}
 
+      {view === 'auto' && (
+        <Section title="Quyền Admin" actions={adminAction}>
+          <SettingRow
+            title="Luôn mở bằng quyền Admin"
+            note="Windows hỏi một lần mỗi khi mở app, sau đó DNS, QoS, TCP và Windows Service dùng được ngay."
+          >
+            <Switch
+              label="Luôn mở bằng quyền Admin"
+              checked={alwaysAdmin}
+              onChange={onAlwaysAdmin}
+            />
+          </SettingRow>
+        </Section>
+      )}
+
       {view === 'auto' && settings && (
         <>
-          <Section title="Khi vào game Riot" actions={adminAction}>
+          <Section
+            title="Khi vào game"
+            note="Áp dụng cho mọi game trong mục Game trong máy ở trang Tổng quan."
+          >
             <SettingRow
               title="Auto-Boost"
               note="Tăng Power Plan, tắt hiệu ứng trong suốt và dọn RAM khi mở game, tự hoàn tác khi thoát."
@@ -264,7 +286,7 @@ export function OptimizerPage({
             </SettingRow>
             <SettingRow
               title="Chống khựng trong trận"
-              note="Khi đang chơi, chỉ dọn từ 80% RAM trở lên và giãn cách ít nhất 180 giây."
+              note="Khi đang chơi, không dọn RAM trừ khi còn trống dưới 1 GB. Dọn giữa trận dễ gây khựng."
             >
               <Switch
                 label="Chống khựng trong trận"
@@ -427,10 +449,9 @@ export function OptimizerPage({
       {view === 'services' && (
         <Section
           title="Windows Service"
-          note="Chỉ gồm 7 service không cần thiết khi chơi game, luôn có bản lưu để bật lại. Dừng/bật cần quyền Admin."
+          note="Chỉ gồm 7 service không cần thiết khi chơi game, luôn có bản lưu để bật lại. Nếu cần, Windows sẽ hỏi quyền Admin khi bạn bấm."
           actions={
             <>
-              {adminAction}
               <Button onClick={onRefreshServices}>
                 <RefreshCw className="h-4 w-4" aria-hidden="true" />
                 Làm mới

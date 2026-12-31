@@ -1,17 +1,20 @@
 import { invoke } from '@tauri-apps/api/core';
 import type {
   ActionResult,
+  AdminAction,
   AutomationSettings,
   AutomationStatus,
   CleanupSummary,
   CleanupTarget,
   DnsPreset,
   GameId,
+  GameScan,
   GraphicsOverview,
   GraphicsPreset,
   JunkCategoryReport,
   LivePingPoint,
   NetworkTweaksStatus,
+  PerfReport,
   PingBenchmarkResult,
   PowerPlanMode,
   PreviewChange,
@@ -142,6 +145,8 @@ const DEMO_GRAPHICS: GraphicsOverview = {
   valorantPreset: null,
   leaguePreset: null,
   tftPreset: 'balanced',
+  tftFpsCap: 60,
+  tftFpsCapTarget: 120,
 };
 
 const DEMO_PREVIEW: PreviewChange[] = [
@@ -269,8 +274,8 @@ export async function getNetworkTweaksStatus(): Promise<NetworkTweaksStatus> {
 export async function toggleGameQos(enabled: boolean): Promise<ActionResult> {
   if (!isTauriRuntime()) {
     await new Promise((resolve) => setTimeout(resolve, 900));
-    if (enabled) throw new Error('Cần quyền Admin. Bấm "Mở lại bằng quyền Admin" rồi thử lại.');
-    return demoNoop('Đã mô phỏng QoS DSCP 46 = OFF');
+    DEMO_TWEAKS.qosEnabled = enabled;
+    return demoNoop(`Đã mô phỏng QoS DSCP 46 = ${enabled ? 'ON' : 'OFF'}`);
   }
   return invoke<ActionResult>('toggle_game_qos', { enabled });
 }
@@ -293,7 +298,6 @@ export async function flushDnsCache(): Promise<ActionResult> {
 export async function switchDnsPreset(preset: DnsPreset): Promise<ActionResult> {
   if (!isTauriRuntime()) {
     await new Promise((resolve) => setTimeout(resolve, 900));
-    if (preset === 'open_dns') throw new Error('Cần chạy bằng quyền Administrator.');
     DEMO_TWEAKS.activeDns = preset;
     DEMO_TWEAKS.customDns = null;
     return demoNoop(`Đã mô phỏng đổi DNS sang ${preset}`);
@@ -464,18 +468,167 @@ export async function applyGameGraphicsPreset(
   return invoke<ActionResult>('apply_game_graphics_preset', { game, preset });
 }
 
+let demoFirstScan = true;
+let demoDuckBoost = true;
+
+/** Reads launcher records (Riot, Steam, Epic, Windows); nothing is sent anywhere. */
+export async function scanInstalledGames(): Promise<GameScan> {
+  if (!isTauriRuntime()) {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const scan: GameScan = {
+      games: [
+        { name: 'Valorant', source: 'riot', riotId: 'valorant', installDir: 'C:\\Riot Games\\VALORANT', boost: true },
+        { name: 'Đấu Trường Chân Lý (TFT)', source: 'riot', riotId: 'teamfight_tactics', installDir: 'C:\\Riot Games\\Teamfight Tactics', boost: true },
+        { name: 'Goose Goose Duck', source: 'steam', riotId: null, installDir: 'C:\\Steam\\Goose Goose Duck', boost: demoDuckBoost },
+      ],
+      firstScan: demoFirstScan,
+      newGames: [],
+    };
+    demoFirstScan = false;
+    return scan;
+  }
+  return invoke<GameScan>('scan_installed_games');
+}
+
+/** Turns Auto-Boost on or off for one non-Riot game. */
+export async function setGameBoost(name: string, enabled: boolean): Promise<void> {
+  if (!isTauriRuntime()) {
+    demoDuckBoost = enabled;
+    return;
+  }
+  await invoke('set_game_boost', { name, enabled });
+}
+
+export async function raiseTftFrameCap(): Promise<ActionResult> {
+  if (!isTauriRuntime()) {
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    DEMO_GRAPHICS.tftFpsCap = 120;
+    DEMO_GRAPHICS.tftFpsCapTarget = null;
+    return demoNoop('Đã mô phỏng nâng giới hạn TFT lên 120 FPS');
+  }
+  return invoke<ActionResult>('raise_tft_frame_cap');
+}
+
+const DEMO_PERF: PerfReport = {
+  live: {
+    id: 0,
+    game: 'teamfight_tactics',
+    startedAtUnix: 1798719000,
+    durationSecs: 1130,
+    cpuAvg: 31,
+    ramFreeMinMb: 3245,
+    gpuAvg: 57,
+    gpuTempMax: 76,
+    gpuPowerLimitW: 45,
+    gpuPowerMaxW: 75,
+    powerLimitedShare: 1,
+    heatLimitedShare: 0,
+    fpsCap: 120,
+    fpsCapLow: false,
+    fpsSeen: null,
+    bottleneck: 'none',
+  },
+  liveGpu: {
+    usagePercent: 53,
+    temperatureC: 75.8,
+    powerW: 44,
+    powerLimitW: 45,
+    powerMaxW: 75,
+    powerLimited: true,
+    heatLimited: false,
+  },
+  liveCpuPercent: 33,
+  liveRamFreeMb: 3410,
+  sessions: [
+    {
+      id: 2,
+      game: 'valorant',
+      startedAtUnix: 1798712000,
+      durationSecs: 2460,
+      cpuAvg: 48,
+      ramFreeMinMb: 2890,
+      gpuAvg: 94,
+      gpuTempMax: 81,
+      gpuPowerLimitW: 45,
+      gpuPowerMaxW: 75,
+      powerLimitedShare: 0.9,
+      heatLimitedShare: 0,
+      fpsCap: null,
+      fpsCapLow: false,
+      fpsSeen: null,
+      bottleneck: 'gpu_power',
+    },
+    {
+      id: 1,
+      game: 'teamfight_tactics',
+      startedAtUnix: 1798640000,
+      durationSecs: 1860,
+      cpuAvg: 28,
+      ramFreeMinMb: 4040,
+      gpuAvg: 40,
+      gpuTempMax: 60,
+      gpuPowerLimitW: 45,
+      gpuPowerMaxW: 75,
+      powerLimitedShare: 0,
+      heatLimitedShare: 0,
+      fpsCap: 60,
+      fpsCapLow: true,
+      fpsSeen: 60,
+      bottleneck: 'fps_cap',
+    },
+  ],
+};
+
+export async function getPerformanceReport(): Promise<PerfReport> {
+  if (!isTauriRuntime()) return structuredClone(DEMO_PERF);
+  return invoke<PerfReport>('get_performance_report');
+}
+
+/** Stores the FPS the player read from the in-game counter; null clears it. */
+export async function setSessionFps(id: number, fps: number | null): Promise<void> {
+  if (!isTauriRuntime()) {
+    const session = DEMO_PERF.sessions.find((s) => s.id === id);
+    if (session) session.fpsSeen = fps;
+    return;
+  }
+  await invoke('set_session_fps', { id, fps });
+}
+
 export async function getRollbackEntries(): Promise<RollbackEntry[]> {
   if (!isTauriRuntime()) return [];
   return invoke<RollbackEntry[]>('get_rollback_entries');
 }
 
-/** Shows the Windows UAC prompt. On approval this app exits and an elevated copy opens. */
-export async function relaunchAsAdmin(): Promise<void> {
+/**
+ * Shows the Windows UAC prompt. On approval this app exits and an elevated copy opens, which
+ * then finishes `then` by reading it from takeStartupAction().
+ */
+export async function relaunchAsAdmin(then: AdminAction | null = null): Promise<void> {
   if (!isTauriRuntime()) {
     await new Promise((resolve) => setTimeout(resolve, 900));
-    throw new Error('[Demo UI] Chỉ mở lại được bằng quyền Admin trong app desktop.');
+    throw new Error('[Demo UI] Chỉ xin được quyền Admin trong app desktop.');
   }
-  await invoke('relaunch_as_admin');
+  await invoke('relaunch_as_admin', { then });
+}
+
+export async function takeStartupAction(): Promise<AdminAction | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<AdminAction | null>('take_startup_action');
+}
+
+let demoAlwaysAdmin = false;
+
+export async function getAlwaysAdmin(): Promise<boolean> {
+  if (!isTauriRuntime()) return demoAlwaysAdmin;
+  return invoke<boolean>('get_always_admin');
+}
+
+export async function setAlwaysAdmin(enabled: boolean): Promise<void> {
+  if (!isTauriRuntime()) {
+    demoAlwaysAdmin = enabled;
+    return;
+  }
+  await invoke('set_always_admin', { enabled });
 }
 
 export async function restoreAllSnapshots(): Promise<ActionResult> {

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   computePingStats,
   formatBytes,
+  formatDuration,
   formatMbToGb,
   formatMs,
   formatPowerPlanLabel,
@@ -13,6 +14,14 @@ describe('format helpers', () => {
   it('formats MB to GB safely', () => {
     expect(formatMbToGb(16384)).toBe('16.0 GB');
     expect(formatMbToGb(-10)).toBe('0.0 GB');
+  });
+
+  it('formats play time', () => {
+    expect(formatDuration(45)).toBe('45 giây');
+    expect(formatDuration(125)).toBe('2 phút');
+    expect(formatDuration(3600)).toBe('1 giờ');
+    expect(formatDuration(5400)).toBe('1 giờ 30 phút');
+    expect(formatDuration(-1)).toBe('—');
   });
 
   it('formats raw byte counts across units', () => {

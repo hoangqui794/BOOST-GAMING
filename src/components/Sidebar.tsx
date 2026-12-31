@@ -1,4 +1,4 @@
-import { Activity, Cpu, Download, MonitorCog, RefreshCw, ShieldCheck, Wifi, Zap } from 'lucide-react';
+import { Activity, Cpu, Download, Gauge, MonitorCog, RefreshCw, ShieldCheck, Wifi, Zap } from 'lucide-react';
 import { APP_VERSION } from '../lib/updater';
 import type { NavTab } from '../types';
 
@@ -16,6 +16,7 @@ interface SidebarProps {
 
 const NAV_ITEMS: Array<{ id: NavTab; label: string; Icon: typeof Activity }> = [
   { id: 'overview', label: 'Tổng quan', Icon: Activity },
+  { id: 'performance', label: 'Hiệu năng', Icon: Gauge },
   { id: 'network', label: 'Mạng', Icon: Wifi },
   { id: 'graphics', label: 'Đồ họa game', Icon: MonitorCog },
   { id: 'optimizer', label: 'Tối ưu hệ thống', Icon: Cpu },
@@ -79,7 +80,7 @@ export function Sidebar({
       <div className="mt-auto space-y-3 pt-6">
         <div className="hidden space-y-2 px-2 text-[13px] leading-snug md:block">
           {activeGameCount > 0 && (
-            <p className="font-semibold">Đang chạy {activeGameCount} game Riot</p>
+            <p className="font-semibold">Đang chạy {activeGameCount} game</p>
           )}
           {isDemoMode && <p className="font-semibold">Bản xem trước, số liệu là dữ liệu mẫu</p>}
           <p className="text-white/85">

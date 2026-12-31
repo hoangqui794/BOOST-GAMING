@@ -38,6 +38,15 @@ export function formatUnixTime(unixSeconds: number): string {
   return new Date(unixSeconds * 1000).toLocaleString('vi-VN');
 }
 
+export function formatDuration(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return '—';
+  if (seconds < 60) return `${Math.round(seconds)} giây`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes} phút`;
+  const rest = minutes % 60;
+  return rest === 0 ? `${minutes / 60} giờ` : `${Math.floor(minutes / 60)} giờ ${rest} phút`;
+}
+
 export function formatPowerPlanLabel(guid: string | null): string {
   if (!guid) return 'Chưa xác định';
   const normalized = guid.toLowerCase();
