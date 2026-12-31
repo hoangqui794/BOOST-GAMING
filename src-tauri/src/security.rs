@@ -18,6 +18,7 @@ pub enum SystemBinary {
     PowerCfg,
     IpConfig,
     NetSh,
+    Sc,
     PowerShellReadOnly,
 }
 
@@ -31,6 +32,7 @@ impl SystemBinary {
             Self::PowerCfg => r"System32\powercfg.exe",
             Self::IpConfig => r"System32\ipconfig.exe",
             Self::NetSh => r"System32\netsh.exe",
+            Self::Sc => r"System32\sc.exe",
             Self::PowerShellReadOnly => r"System32\WindowsPowerShell\v1.0\powershell.exe",
         };
         sys_root.join(rel)

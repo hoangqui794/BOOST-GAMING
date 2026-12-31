@@ -11,6 +11,7 @@ pub mod optimizer;
 pub mod ram;
 pub mod rollback;
 pub mod security;
+pub mod services;
 pub mod whitelist;
 
 use std::path::PathBuf;
@@ -27,7 +28,7 @@ use models::{
     ActionResult, AutomationSettings, AutomationStatus, CleanupSummary, CleanupTarget, DnsPreset,
     GameId, GraphicsOverview, GraphicsPreset, JunkCategoryReport, LivePingPoint,
     NetworkTweaksStatus, PingBenchmarkResult, PowerPlanMode, PreviewChange, RamCleanResult,
-    RollbackEntry, StartupAppEntry, SystemMetrics,
+    RollbackEntry, SafeServiceId, SafeServiceInfo, StartupAppEntry, SystemMetrics,
 };
 use rollback::RollbackStore;
 use security::{app_data_dir, is_elevated};
@@ -51,6 +52,7 @@ fn get_system_metrics(state: State<'_, AppState>) -> AppResult<SystemMetrics> {
         total_memory_mb: snap.total_mem_mb,
         used_memory_mb: snap.used_mem_mb,
         memory_usage_percent: (mem_pct * 10.0).round() / 10.0,
+        memory_breakdown: ram::read_memory_breakdown(),
         active_power_plan: optimizer::get_active_power_plan(),
         game_mode_enabled: optimizer::read_game_mode_enabled(),
         hags_enabled: graphics::read_hags_enabled(),
@@ -184,6 +186,20 @@ fn scan_startup_apps() -> Vec<StartupAppEntry> {
 }
 
 #[tauri::command]
+fn list_safe_services() -> Vec<SafeServiceInfo> {
+    services::list_safe_services()
+}
+
+#[tauri::command]
+fn set_safe_service_running(
+    id: SafeServiceId,
+    running: bool,
+    state: State<'_, AppState>,
+) -> AppResult<ActionResult> {
+    services::set_safe_service_running(id, running, &state.rollback, "service")
+}
+
+#[tauri::command]
 fn get_graphics_overview() -> GraphicsOverview {
     graphics::get_graphics_overview()
 }
@@ -262,6 +278,14 @@ fn restore_all_snapshots(state: State<'_, AppState>) -> AppResult<ActionResult> 
             }
             "network_tcp" => {
                 if network::restore_tcp_interface_raw(&entry.tweak_key, &entry.previous_value)
+                    .is_ok()
+                {
+                    state.rollback.mark_restored(entry.id)?;
+                    restored += 1;
+                }
+            }
+            "service" | "auto_service" => {
+                if services::restore_safe_service_raw(&entry.tweak_key, &entry.previous_value)
                     .is_ok()
                 {
                     state.rollback.mark_restored(entry.id)?;
@@ -348,7 +372,7 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
 
     let mut builder = TrayIconBuilder::new()
         .menu(&menu)
-        .tooltip("RiotBoost v0.4 — Auto-Boost, Auto-RAM & Updater")
+        .tooltip("RiotBoost v0.5 — Auto-Boost, Auto-RAM & Services")
         .on_menu_event(|app, event| match event.id.as_ref() {
             "show" => {
                 if let Some(window) = app.get_webview_window("main") {
@@ -446,6 +470,8 @@ pub fn run() {
             scan_junk_targets,
             clean_selected_targets,
             scan_startup_apps,
+            list_safe_services,
+            set_safe_service_running,
             get_graphics_overview,
             apply_high_perf_gpu_for_game,
             apply_game_graphics_preset,

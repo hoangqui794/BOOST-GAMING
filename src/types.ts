@@ -30,12 +30,44 @@ export interface RamCleanResult {
   timestampUnix: number;
 }
 
+export interface MemoryBreakdown {
+  physicalTotalMb: number;
+  physicalUsedMb: number;
+  physicalAvailableMb: number;
+  physicalUsagePercent: number;
+  commitTotalMb: number;
+  commitLimitMb: number;
+  commitAvailableMb: number;
+  commitUsagePercent: number;
+  standbyCacheMb: number;
+}
+
+export type SafeServiceId =
+  | 'w_search'
+  | 'sys_main'
+  | 'diag_track'
+  | 'bits'
+  | 'spooler'
+  | 'wer_svc'
+  | 'maps_broker';
+
+export interface SafeServiceInfo {
+  id: SafeServiceId;
+  serviceName: string;
+  displayName: string;
+  description: string;
+  status: string;
+  autoPauseRecommended: boolean;
+}
+
 export interface AutomationSettings {
   autoBoostEnabled: boolean;
   autoRamCleanEnabled: boolean;
   ramThresholdPercent: number;
   ramCooldownSecs: number;
   autoHideOnGame: boolean;
+  inGameSmartCooldown: boolean;
+  autoPauseServicesOnGame: boolean;
 }
 
 export interface AutomationStatus {
@@ -63,6 +95,7 @@ export interface SystemMetrics {
   totalMemoryMb: number;
   usedMemoryMb: number;
   memoryUsagePercent: number;
+  memoryBreakdown: MemoryBreakdown;
   activePowerPlan: string | null;
   gameModeEnabled: boolean | null;
   hagsEnabled: boolean | null;

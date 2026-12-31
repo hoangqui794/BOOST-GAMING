@@ -9,12 +9,15 @@ use crate::models::{AutomationSettings, AutomationStatus, PowerPlanMode};
 use crate::optimizer;
 use crate::ram;
 use crate::rollback::RollbackStore;
+use crate::services;
 
 const KEY_AUTO_BOOST: &str = "auto_boost_enabled";
 const KEY_AUTO_RAM: &str = "auto_ram_clean_enabled";
 const KEY_RAM_THRESHOLD: &str = "ram_threshold_percent";
 const KEY_RAM_COOLDOWN: &str = "ram_cooldown_secs";
 const KEY_AUTO_HIDE: &str = "auto_hide_on_game";
+const KEY_SMART_COOLDOWN: &str = "in_game_smart_cooldown";
+const KEY_AUTO_PAUSE_SERVICES: &str = "auto_pause_services_on_game";
 
 pub struct AutomationController {
     state: Mutex<AutomationStatus>,
@@ -41,6 +44,12 @@ impl AutomationController {
         }
         if let Ok(Some(v)) = store.get_setting(KEY_AUTO_HIDE) {
             settings.auto_hide_on_game = v == "true";
+        }
+        if let Ok(Some(v)) = store.get_setting(KEY_SMART_COOLDOWN) {
+            settings.in_game_smart_cooldown = v == "true";
+        }
+        if let Ok(Some(v)) = store.get_setting(KEY_AUTO_PAUSE_SERVICES) {
+            settings.auto_pause_services_on_game = v == "true";
         }
 
         Self {
@@ -71,6 +80,14 @@ impl AutomationController {
         )?;
         store.set_setting(KEY_RAM_COOLDOWN, &incoming.ram_cooldown_secs.to_string())?;
         store.set_setting(KEY_AUTO_HIDE, &incoming.auto_hide_on_game.to_string())?;
+        store.set_setting(
+            KEY_SMART_COOLDOWN,
+            &incoming.in_game_smart_cooldown.to_string(),
+        )?;
+        store.set_setting(
+            KEY_AUTO_PAUSE_SERVICES,
+            &incoming.auto_pause_services_on_game.to_string(),
+        )?;
 
         let mut guard = self.state.lock().map_err(|_| AppError::StateLock)?;
         guard.settings = incoming;
@@ -121,6 +138,9 @@ pub fn restore_auto_snapshots(store: &RollbackStore) -> usize {
                 .parse::<u32>()
                 .ok()
                 .is_some_and(|v| optimizer::restore_transparency_raw(v != 0).is_ok()),
+            "auto_service" => {
+                services::restore_safe_service_raw(&entry.tweak_key, &entry.previous_value).is_ok()
+            }
             _ => false,
         };
         if ok && store.mark_restored(entry.id).is_ok() {
@@ -161,8 +181,10 @@ pub fn start_background_watcher(
             let current = controller.status();
             let settings = current.settings;
 
+            let mut in_game = false;
             if let Ok(games) = monitor.detect_active_games() {
-                if settings.auto_boost_enabled && !current.auto_boost_active && !games.is_empty() {
+                in_game = !games.is_empty();
+                if settings.auto_boost_enabled && !current.auto_boost_active && in_game {
                     let game_name = games[0].name.clone();
                     let _ = optimizer::set_power_plan_with_category(
                         PowerPlanMode::HighPerformance,
@@ -172,6 +194,9 @@ pub fn start_background_watcher(
                     let _ = optimizer::set_game_mode_with_category(true, &store, "auto_windows");
                     let _ =
                         optimizer::set_transparency_with_category(false, &store, "auto_windows");
+                    if settings.auto_pause_services_on_game {
+                        let _ = services::auto_pause_recommended_services(&store);
+                    }
                     if let Ok(res) = ram::trim_working_sets(&monitor, &store, "auto_game_launch") {
                         controller.record_ram_clean(res.freed_mb, res.timestamp_unix, true);
                     }
@@ -182,7 +207,7 @@ pub fn start_background_watcher(
                             let _ = window.hide();
                         }
                     }
-                } else if current.auto_boost_active && games.is_empty() {
+                } else if current.auto_boost_active && !in_game {
                     let _ = restore_auto_snapshots(&store);
                     controller.set_boost_state(false, None);
                 }
@@ -192,8 +217,18 @@ pub fn start_background_watcher(
                 if let Ok((_, _, pct)) = monitor.memory_usage_snapshot() {
                     let now = now_unix();
                     let last = current.last_ram_clean_unix.unwrap_or(0);
-                    let cooled_down = now - last >= settings.ram_cooldown_secs as i64;
-                    if pct >= settings.ram_threshold_percent as f32 && cooled_down {
+                    let effective_threshold = if in_game && settings.in_game_smart_cooldown {
+                        settings.ram_threshold_percent.max(80)
+                    } else {
+                        settings.ram_threshold_percent
+                    };
+                    let effective_cooldown = if in_game && settings.in_game_smart_cooldown {
+                        settings.ram_cooldown_secs.max(180)
+                    } else {
+                        settings.ram_cooldown_secs
+                    };
+                    let cooled_down = now - last >= effective_cooldown as i64;
+                    if pct >= effective_threshold as f32 && cooled_down {
                         if let Ok(res) = ram::trim_working_sets(&monitor, &store, "auto_threshold")
                         {
                             controller.record_ram_clean(res.freed_mb, res.timestamp_unix, true);

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  AlertTriangle,
   Cpu,
   Gamepad2,
   MemoryStick,
@@ -200,6 +201,118 @@ export function OverviewPage({
             </p>
           </div>
         </div>
+      )}
+
+      {metrics && metrics.memoryBreakdown.physicalTotalMb > 0 && (
+        <section className="rounded-xl border border-slate-800/80 bg-slate-900/60 p-5 backdrop-blur-md">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-lg font-semibold tracking-tight text-slate-100">
+                Chi tiết Bộ nhớ (RAM vật lý · Virtual/Commit · Standby Cache)
+              </h2>
+              <p className="text-xs text-slate-400">
+                Theo dõi trực tiếp như Mem Reduct nhưng gọn hơn — phát hiện sớm khi Commit Memory sắp đầy dù RAM vật lý còn dư.
+              </p>
+            </div>
+            {metrics.memoryBreakdown.commitUsagePercent >= 85 && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-rose-500/30 bg-rose-500/10 px-2.5 py-0.5 text-xs font-semibold text-rose-400">
+                <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                Commit cao ({metrics.memoryBreakdown.commitUsagePercent.toFixed(0)}%)
+              </span>
+            )}
+          </div>
+
+          <div className="mt-4 space-y-4">
+            <div>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-white">RAM vật lý (Physical)</span>
+                <span className="text-slate-300">
+                  {formatMbToGb(metrics.memoryBreakdown.physicalUsedMb)} /{' '}
+                  {formatMbToGb(metrics.memoryBreakdown.physicalTotalMb)} · Còn trống{' '}
+                  <strong className="text-emerald-400">
+                    {formatMbToGb(metrics.memoryBreakdown.physicalAvailableMb)}
+                  </strong>{' '}
+                  ({metrics.memoryBreakdown.physicalUsagePercent.toFixed(1)}%)
+                </span>
+              </div>
+              <div className="mt-1.5 h-2.5 w-full overflow-hidden rounded-full bg-slate-800">
+                <div
+                  className={`h-full rounded-full transition-all duration-300 ${
+                    metrics.memoryBreakdown.physicalUsagePercent >= 85
+                      ? 'bg-rose-500'
+                      : metrics.memoryBreakdown.physicalUsagePercent >= 75
+                        ? 'bg-amber-500'
+                        : 'bg-emerald-500'
+                  }`}
+                  style={{ width: `${Math.min(100, metrics.memoryBreakdown.physicalUsagePercent)}%` }}
+                />
+              </div>
+            </div>
+
+            <div>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-white">Bộ nhớ ảo / Commit (Virtual)</span>
+                <span className="text-slate-300">
+                  {formatMbToGb(metrics.memoryBreakdown.commitTotalMb)} /{' '}
+                  {formatMbToGb(metrics.memoryBreakdown.commitLimitMb)} · Còn trống{' '}
+                  <strong
+                    className={
+                      metrics.memoryBreakdown.commitUsagePercent >= 85
+                        ? 'text-rose-400'
+                        : 'text-blue-300'
+                    }
+                  >
+                    {formatMbToGb(metrics.memoryBreakdown.commitAvailableMb)}
+                  </strong>{' '}
+                  ({metrics.memoryBreakdown.commitUsagePercent.toFixed(1)}%)
+                </span>
+              </div>
+              <div className="mt-1.5 h-2.5 w-full overflow-hidden rounded-full bg-slate-800">
+                <div
+                  className={`h-full rounded-full transition-all duration-300 ${
+                    metrics.memoryBreakdown.commitUsagePercent >= 85
+                      ? 'bg-rose-500'
+                      : metrics.memoryBreakdown.commitUsagePercent >= 75
+                        ? 'bg-amber-500'
+                        : 'bg-blue-500'
+                  }`}
+                  style={{ width: `${Math.min(100, metrics.memoryBreakdown.commitUsagePercent)}%` }}
+                />
+              </div>
+              {metrics.memoryBreakdown.commitUsagePercent >= 85 && (
+                <p className="mt-2 rounded-lg border border-rose-500/20 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+                  Commit đang gần chạm trần ({metrics.memoryBreakdown.commitUsagePercent.toFixed(1)}%). Điều này dễ gây giật/crash game dù RAM vật lý chưa đầy — hãy đóng bớt app đa tiến trình nặng bên dưới (như Chrome/headless browser/Zalo).
+                </p>
+              )}
+            </div>
+
+            <div>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-white">Standby / System Cache</span>
+                <span className="text-slate-300">
+                  Đang giữ{' '}
+                  <strong className="text-indigo-300">
+                    {formatMbToGb(metrics.memoryBreakdown.standbyCacheMb)}
+                  </strong>{' '}
+                  (Windows tự nhường ngay khi game cần)
+                </span>
+              </div>
+              <div className="mt-1.5 h-2.5 w-full overflow-hidden rounded-full bg-slate-800">
+                <div
+                  className="h-full rounded-full bg-indigo-500 transition-all duration-300"
+                  style={{
+                    width: `${Math.min(
+                      100,
+                      (metrics.memoryBreakdown.standbyCacheMb /
+                        Math.max(1, metrics.memoryBreakdown.physicalTotalMb)) *
+                        100,
+                    )}%`,
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+        </section>
       )}
 
       <section className="rounded-xl border border-slate-800/80 bg-slate-900/60 p-5 backdrop-blur-md">

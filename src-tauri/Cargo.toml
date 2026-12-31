@@ -1,6 +1,6 @@
 [package]
 name = "riotboost"
-version = "0.4.0"
+version = "0.5.0"
 description = "Open-source, Vanguard-safe game optimizer, graphics tuner, and local network booster for Valorant, League of Legends, and TFT."
 authors = ["RiotBoost Contributors"]
 license = "MIT"
@@ -27,7 +27,7 @@ sysinfo = "0.33"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_UI_Shell"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_UI_Shell"] }
 
 [profile.release]
 panic = "abort"

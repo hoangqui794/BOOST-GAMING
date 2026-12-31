@@ -104,6 +104,112 @@ pub enum GraphicsPreset {
     Quality,
 }
 
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryBreakdown {
+    pub physical_total_mb: u64,
+    pub physical_used_mb: u64,
+    pub physical_available_mb: u64,
+    pub physical_usage_percent: f32,
+    pub commit_total_mb: u64,
+    pub commit_limit_mb: u64,
+    pub commit_available_mb: u64,
+    pub commit_usage_percent: f32,
+    pub standby_cache_mb: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SafeServiceId {
+    WSearch,
+    SysMain,
+    DiagTrack,
+    Bits,
+    Spooler,
+    WerSvc,
+    MapsBroker,
+}
+
+impl SafeServiceId {
+    pub const fn all() -> &'static [Self] {
+        &[
+            Self::WSearch,
+            Self::Bits,
+            Self::DiagTrack,
+            Self::SysMain,
+            Self::WerSvc,
+            Self::Spooler,
+            Self::MapsBroker,
+        ]
+    }
+
+    pub const fn service_name(self) -> &'static str {
+        match self {
+            Self::WSearch => "WSearch",
+            Self::SysMain => "SysMain",
+            Self::DiagTrack => "DiagTrack",
+            Self::Bits => "BITS",
+            Self::Spooler => "Spooler",
+            Self::WerSvc => "WerSvc",
+            Self::MapsBroker => "MapsBroker",
+        }
+    }
+
+    pub fn from_service_name(name: &str) -> Option<Self> {
+        let lower = name.trim().to_ascii_lowercase();
+        Self::all()
+            .iter()
+            .copied()
+            .find(|id| id.service_name().to_ascii_lowercase() == lower)
+    }
+
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::WSearch => "Windows Search Indexer",
+            Self::SysMain => "SysMain (Superfetch)",
+            Self::DiagTrack => "Telemetry (DiagTrack)",
+            Self::Bits => "Background Intelligent Transfer",
+            Self::Spooler => "Print Spooler (Máy in)",
+            Self::WerSvc => "Windows Error Reporting",
+            Self::MapsBroker => "Downloaded Maps Manager",
+        }
+    }
+
+    pub const fn description(self) -> &'static str {
+        match self {
+            Self::WSearch => {
+                "Đánh chỉ mục file nền — hay làm đĩa chạy 100% bất chợt khi chơi game."
+            }
+            Self::SysMain => "Nạp trước app vào RAM — trên ổ SSD có thể tạm dừng lúc chơi.",
+            Self::DiagTrack => "Gửi dữ liệu chẩn đoán Microsoft chạy ngầm.",
+            Self::Bits => {
+                "Tải cập nhật Windows ngầm — dễ gây nhảy ping giữa trận (tự bật lại khi thoát)."
+            }
+            Self::Spooler => "Hàng đợi in ấn — tạm dừng sẽ không in được cho tới khi bật lại.",
+            Self::WerSvc => "Thu thập báo cáo lỗi ứng dụng gửi Microsoft.",
+            Self::MapsBroker => "Cập nhật dữ liệu bản đồ offline Windows.",
+        }
+    }
+
+    pub const fn auto_pause_recommended(self) -> bool {
+        matches!(
+            self,
+            Self::WSearch | Self::Bits | Self::DiagTrack | Self::WerSvc
+        )
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SafeServiceInfo {
+    pub id: SafeServiceId,
+    pub service_name: String,
+    pub display_name: String,
+    pub description: String,
+    pub status: String,
+    pub auto_pause_recommended: bool,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SystemMetrics {
@@ -111,6 +217,7 @@ pub struct SystemMetrics {
     pub total_memory_mb: u64,
     pub used_memory_mb: u64,
     pub memory_usage_percent: f32,
+    pub memory_breakdown: MemoryBreakdown,
     pub active_power_plan: Option<String>,
     pub game_mode_enabled: Option<bool>,
     pub hags_enabled: Option<bool>,
@@ -162,6 +269,8 @@ pub struct AutomationSettings {
     pub ram_threshold_percent: u8,
     pub ram_cooldown_secs: u64,
     pub auto_hide_on_game: bool,
+    pub in_game_smart_cooldown: bool,
+    pub auto_pause_services_on_game: bool,
 }
 
 impl Default for AutomationSettings {
@@ -172,6 +281,8 @@ impl Default for AutomationSettings {
             ram_threshold_percent: 75,
             ram_cooldown_secs: 60,
             auto_hide_on_game: false,
+            in_game_smart_cooldown: true,
+            auto_pause_services_on_game: false,
         }
     }
 }

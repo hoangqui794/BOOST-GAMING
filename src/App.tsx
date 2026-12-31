@@ -14,10 +14,12 @@ import {
   getRollbackEntries,
   getSystemMetrics,
   isTauriRuntime,
+  listSafeServices,
   previewAllChanges,
   restoreAllSnapshots,
   scanJunkTargets,
   scanStartupApps,
+  setSafeServiceRunning,
   switchDnsPreset,
   switchPowerPlan,
   toggleGameMode,
@@ -54,6 +56,8 @@ import type {
   PowerPlanMode,
   PreviewChange,
   RollbackEntry,
+  SafeServiceId,
+  SafeServiceInfo,
   StartupAppEntry,
   SystemMetrics,
 } from './types';
@@ -88,6 +92,7 @@ export function App() {
   const [cleaningJunk, setCleaningJunk] = useState(false);
   const [startupApps, setStartupApps] = useState<StartupAppEntry[]>([]);
   const [scanningStartup, setScanningStartup] = useState(false);
+  const [safeServices, setSafeServices] = useState<SafeServiceInfo[]>([]);
   const [availableUpdate, setAvailableUpdate] = useState<PendingUpdate | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updatingApp, setUpdatingApp] = useState(false);
@@ -114,16 +119,18 @@ export function App() {
   const refreshCore = useCallback(async () => {
     try {
       setLoading(true);
-      const [m, g, s, nt] = await Promise.all([
+      const [m, g, s, nt, svcs] = await Promise.all([
         getSystemMetrics(),
         getGraphicsOverview(),
         getRollbackEntries(),
         getNetworkTweaksStatus(),
+        listSafeServices(),
       ]);
       setMetrics(m);
       setGraphics(g);
       setSnapshots(s);
       setTweaksStatus(nt);
+      setSafeServices(svcs);
     } catch (err) {
       showToast('error', extractErrorMessage(err));
     } finally {
@@ -249,6 +256,23 @@ export function App() {
       setScanningStartup(false);
     }
   }, [showToast]);
+
+  const handleRefreshServices = useCallback(async () => {
+    try {
+      const svcs = await listSafeServices();
+      setSafeServices(svcs);
+      showToast('success', 'Đã làm mới trạng thái Windows Service.');
+    } catch (err) {
+      showToast('error', extractErrorMessage(err));
+    }
+  }, [showToast]);
+
+  const handleToggleService = useCallback(
+    (id: SafeServiceId, running: boolean) => {
+      void runAction(() => setSafeServiceRunning(id, running));
+    },
+    [runAction],
+  );
 
   const handleCheckUpdate = useCallback(
     async (manual: boolean) => {
@@ -438,12 +462,16 @@ export function App() {
             cleaningJunk={cleaningJunk}
             startupApps={startupApps}
             scanningStartup={scanningStartup}
+            safeServices={safeServices}
+            isElevated={metrics?.isElevated ?? false}
             onSwitchPowerPlan={(mode: PowerPlanMode) => void runAction(() => switchPowerPlan(mode))}
             onTrimRam={() => void handleTrimRam()}
             onUpdateAutomation={(s) => void handleUpdateAutomation(s)}
             onScanJunk={() => void handleScanJunk()}
             onCleanJunk={(targets) => void handleCleanJunk(targets)}
             onScanStartup={() => void handleScanStartup()}
+            onRefreshServices={() => void handleRefreshServices()}
+            onToggleService={handleToggleService}
           />
         )}
 

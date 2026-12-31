@@ -326,5 +326,15 @@ pub fn optimizer_preview_changes() -> Vec<PreviewChange> {
             vanguard_safe: true,
             reversible: false,
         },
+        PreviewChange {
+            category: "Services".into(),
+            target: "sc.exe stop/start (allow-list 7 Windows services)".into(),
+            action:
+                "Tạm dừng service thừa (WSearch, BITS, DiagTrack...) và tự bật lại khi thoát game"
+                    .into(),
+            requires_admin: true,
+            vanguard_safe: true,
+            reversible: true,
+        },
     ]
 }

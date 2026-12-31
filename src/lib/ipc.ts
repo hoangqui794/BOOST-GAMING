@@ -17,6 +17,8 @@ import type {
   PreviewChange,
   RamCleanResult,
   RollbackEntry,
+  SafeServiceId,
+  SafeServiceInfo,
   StartupAppEntry,
   SystemMetrics,
 } from '../types';
@@ -38,6 +40,8 @@ const DEMO_AUTOMATION: AutomationStatus = {
     ramThresholdPercent: 75,
     ramCooldownSecs: 60,
     autoHideOnGame: false,
+    inGameSmartCooldown: true,
+    autoPauseServicesOnGame: false,
   },
   autoBoostActive: false,
   activeBoostGame: null,
@@ -51,6 +55,17 @@ const DEMO_METRICS: SystemMetrics = {
   totalMemoryMb: 16384,
   usedMemoryMb: 10211,
   memoryUsagePercent: 62.3,
+  memoryBreakdown: {
+    physicalTotalMb: 16163,
+    physicalUsedMb: 10211,
+    physicalAvailableMb: 5952,
+    physicalUsagePercent: 63.2,
+    commitTotalMb: 29549,
+    commitLimitMb: 32547,
+    commitAvailableMb: 2998,
+    commitUsagePercent: 90.8,
+    standbyCacheMb: 5432,
+  },
   activePowerPlan: '381b4222-f694-41f0-9685-ff5bb260df2e',
   gameModeEnabled: true,
   hagsEnabled: true,
@@ -347,6 +362,31 @@ export async function cleanSelectedTargets(
 export async function scanStartupApps(): Promise<StartupAppEntry[]> {
   if (!isTauriRuntime()) return DEMO_STARTUP_APPS;
   return invoke<StartupAppEntry[]>('scan_startup_apps');
+}
+
+const DEMO_SERVICES: SafeServiceInfo[] = [
+  { id: 'w_search', serviceName: 'WSearch', displayName: 'Windows Search Indexer', description: 'Đánh chỉ mục file nền — hay làm đĩa chạy 100% bất chợt khi chơi game.', status: 'running', autoPauseRecommended: true },
+  { id: 'bits', serviceName: 'BITS', displayName: 'Background Intelligent Transfer', description: 'Tải cập nhật Windows ngầm — dễ gây nhảy ping giữa trận (tự bật lại khi thoát).', status: 'running', autoPauseRecommended: true },
+  { id: 'diag_track', serviceName: 'DiagTrack', displayName: 'Telemetry (DiagTrack)', description: 'Gửi dữ liệu chẩn đoán Microsoft chạy ngầm.', status: 'running', autoPauseRecommended: true },
+  { id: 'sys_main', serviceName: 'SysMain', displayName: 'SysMain (Superfetch)', description: 'Nạp trước app vào RAM — trên ổ SSD có thể tạm dừng lúc chơi.', status: 'running', autoPauseRecommended: false },
+  { id: 'wer_svc', serviceName: 'WerSvc', displayName: 'Windows Error Reporting', description: 'Thu thập báo cáo lỗi ứng dụng gửi Microsoft.', status: 'stopped', autoPauseRecommended: true },
+  { id: 'spooler', serviceName: 'Spooler', displayName: 'Print Spooler (Máy in)', description: 'Hàng đợi in ấn — tạm dừng sẽ không in được cho tới khi bật lại.', status: 'running', autoPauseRecommended: false },
+  { id: 'maps_broker', serviceName: 'MapsBroker', displayName: 'Downloaded Maps Manager', description: 'Cập nhật dữ liệu bản đồ offline Windows.', status: 'stopped', autoPauseRecommended: false },
+];
+
+export async function listSafeServices(): Promise<SafeServiceInfo[]> {
+  if (!isTauriRuntime()) return DEMO_SERVICES;
+  return invoke<SafeServiceInfo[]>('list_safe_services');
+}
+
+export async function setSafeServiceRunning(
+  id: SafeServiceId,
+  running: boolean,
+): Promise<ActionResult> {
+  if (!isTauriRuntime()) {
+    return demoNoop(`Đã mô phỏng ${running ? 'bật' : 'tạm dừng'} service ${id}`);
+  }
+  return invoke<ActionResult>('set_safe_service_running', { id, running });
 }
 
 export async function getGraphicsOverview(): Promise<GraphicsOverview> {

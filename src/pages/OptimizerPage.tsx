@@ -5,7 +5,9 @@ import {
   Bot,
   Eye,
   Power,
+  RefreshCw,
   Search,
+  ServerCog,
   Sparkles,
   Trash2,
 } from 'lucide-react';
@@ -17,6 +19,8 @@ import type {
   JunkCategoryReport,
   PowerPlanMode,
   PreviewChange,
+  SafeServiceId,
+  SafeServiceInfo,
   StartupAppEntry,
 } from '../types';
 
@@ -30,12 +34,16 @@ interface OptimizerPageProps {
   cleaningJunk: boolean;
   startupApps: StartupAppEntry[];
   scanningStartup: boolean;
+  safeServices: SafeServiceInfo[];
+  isElevated: boolean;
   onSwitchPowerPlan: (mode: PowerPlanMode) => void;
   onTrimRam: () => void;
   onUpdateAutomation: (settings: AutomationSettings) => void;
   onScanJunk: () => void;
   onCleanJunk: (targets: CleanupTarget[]) => void;
   onScanStartup: () => void;
+  onRefreshServices: () => void;
+  onToggleService: (id: SafeServiceId, running: boolean) => void;
 }
 
 const POWER_MODES: Array<{ id: PowerPlanMode; label: string; desc: string }> = [
@@ -56,12 +64,16 @@ export function OptimizerPage({
   cleaningJunk,
   startupApps,
   scanningStartup,
+  safeServices,
+  isElevated,
   onSwitchPowerPlan,
   onTrimRam,
   onUpdateAutomation,
   onScanJunk,
   onCleanJunk,
   onScanStartup,
+  onRefreshServices,
+  onToggleService,
 }: OptimizerPageProps) {
   const settings = automation?.settings;
   const [selectedTargets, setSelectedTargets] = useState<CleanupTarget[]>([
@@ -189,6 +201,44 @@ export function OptimizerPage({
                 {settings.autoRamCleanEnabled
                   ? `BẬT · Trim working-set khi RAM ≥ ${settings.ramThresholdPercent}% (cooldown ${settings.ramCooldownSecs}s)`
                   : 'TẮT · Chỉ dọn thủ công'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => patch({ inGameSmartCooldown: !settings.inGameSmartCooldown })}
+              className={`flex min-h-[44px] flex-col items-start rounded-xl border p-4 text-left transition-all ${
+                settings.inGameSmartCooldown
+                  ? 'border-blue-500/30 bg-blue-600/15'
+                  : 'border-slate-700 bg-slate-950/60 hover:bg-slate-800/50'
+              }`}
+            >
+              <span className="text-sm font-semibold text-white">Chống khựng trong trận</span>
+              <span className="mt-1 text-xs text-slate-300">
+                {settings.inGameSmartCooldown
+                  ? 'BẬT · Khi đang chơi Riot, nâng ngưỡng RAM ≥80% & giãn cooldown 180s'
+                  : 'TẮT · Dùng ngưỡng cố định cả khi trong trận'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                patch({ autoPauseServicesOnGame: !settings.autoPauseServicesOnGame })
+              }
+              className={`flex min-h-[44px] flex-col items-start rounded-xl border p-4 text-left transition-all md:col-span-2 ${
+                settings.autoPauseServicesOnGame
+                  ? 'border-amber-500/30 bg-amber-500/10'
+                  : 'border-slate-700 bg-slate-950/60 hover:bg-slate-800/50'
+              }`}
+            >
+              <span className="text-sm font-semibold text-white">
+                Tạm dừng Service thừa khi vào game
+              </span>
+              <span className="mt-1 text-xs text-slate-300">
+                {settings.autoPauseServicesOnGame
+                  ? 'BẬT · Tự dừng WSearch, BITS, DiagTrack, WerSvc khi mở game Riot & tự bật lại khi thoát (cần Admin)'
+                  : 'TẮT · Giữ nguyên trạng thái Windows Service'}
               </span>
             </button>
           </div>
@@ -391,6 +441,117 @@ export function OptimizerPage({
             </table>
           </div>
         )}
+      </section>
+
+      <section className="rounded-xl border border-slate-800/80 bg-slate-900/60 p-5 backdrop-blur-md">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <ServerCog className="h-5 w-5 text-blue-400" aria-hidden="true" />
+            <div>
+              <h2 className="text-lg font-semibold tracking-tight text-slate-100">
+                Quản lý Windows Service an toàn (Allow-list)
+              </h2>
+              <p className="text-xs text-slate-400">
+                Chỉ tác động đúng 7 service không thiết yếu khi chơi game — luôn có snapshot để bật lại 1 chạm.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {!isElevated && (
+              <span className="rounded-full border border-amber-500/20 bg-amber-500/10 px-2.5 py-0.5 text-xs font-semibold text-amber-400">
+                Cần chạy Admin để Dừng/Bật
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={onRefreshServices}
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-slate-700 bg-transparent px-4 py-2 text-xs font-medium text-slate-200 transition-all hover:bg-slate-800/60"
+            >
+              <RefreshCw className="h-4 w-4" aria-hidden="true" />
+              Làm mới trạng thái
+            </button>
+          </div>
+        </div>
+
+        <div className="mt-4 overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead>
+              <tr className="border-b border-slate-800/80 text-xs text-slate-400">
+                <th className="pb-2.5 font-medium">Service</th>
+                <th className="pb-2.5 font-medium">Trạng thái</th>
+                <th className="pb-2.5 font-medium">Tác dụng & Lưu ý</th>
+                <th className="pb-2.5 text-right font-medium">Hành động</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800/60 text-xs text-slate-300">
+              {safeServices.map((svc) => {
+                const isRunning = svc.status === 'running';
+                const missing = svc.status === 'not_installed';
+                return (
+                  <tr key={svc.id}>
+                    <td className="py-3 pr-3">
+                      <p className="font-semibold text-white">{svc.displayName}</p>
+                      <div className="mt-0.5 flex items-center gap-1.5">
+                        <code className="font-mono text-[11px] text-slate-400">
+                          {svc.serviceName}
+                        </code>
+                        {svc.autoPauseRecommended && (
+                          <span className="rounded-full border border-blue-500/20 bg-blue-500/10 px-2 py-0.5 text-[10px] font-semibold text-blue-300">
+                            Auto-Pause
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                    <td className="py-3 pr-3">
+                      <span
+                        className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                          isRunning
+                            ? 'border-emerald-500/20 bg-emerald-500/10 text-emerald-400'
+                            : missing
+                              ? 'border-slate-800 bg-slate-900 text-slate-500'
+                              : 'border-slate-700 bg-slate-800/70 text-slate-300'
+                        }`}
+                      >
+                        {isRunning
+                          ? 'Đang chạy'
+                          : svc.status === 'stopped'
+                            ? 'Đã dừng'
+                            : svc.status === 'pending'
+                              ? 'Đang chuyển'
+                              : missing
+                                ? 'Không có'
+                                : 'Chưa rõ'}
+                      </span>
+                    </td>
+                    <td className="py-3 pr-3 text-slate-400">{svc.description}</td>
+                    <td className="py-3 text-right">
+                      <button
+                        type="button"
+                        disabled={missing}
+                        onClick={() => onToggleService(svc.id, !isRunning)}
+                        className={`inline-flex min-h-[36px] items-center rounded-lg px-3 py-1.5 text-xs font-semibold transition-all disabled:cursor-not-allowed disabled:opacity-40 ${
+                          isRunning
+                            ? 'border border-amber-500/30 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20'
+                            : 'bg-blue-600 text-white hover:bg-blue-500'
+                        }`}
+                      >
+                        {isRunning ? 'Tạm dừng' : 'Bật lại'}
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+
+        <p className="mt-4 text-xs leading-relaxed text-slate-400">
+          Tuyệt đối khóa cứng danh sách — không bao giờ chạm{' '}
+          <code className="rounded bg-slate-800 px-1 py-0.5 font-mono text-slate-200">vgc</code>{' '}
+          (Vanguard),{' '}
+          <code className="rounded bg-slate-800 px-1 py-0.5 font-mono text-slate-200">WinDefend</code>,{' '}
+          <code className="rounded bg-slate-800 px-1 py-0.5 font-mono text-slate-200">Dhcp</code>, Wi-Fi hay âm thanh Windows.
+        </p>
       </section>
 
       <section className="rounded-xl border border-slate-800/80 bg-slate-900/60 p-5 backdrop-blur-md">
