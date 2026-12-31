@@ -10,12 +10,14 @@ interface SecurityPageProps {
 }
 
 const SECURITY_PILLARS = [
-  'Scoped unsafe Rust (#![deny(unsafe_code)]) — chỉ 2 hàm Win32 cô lập (ram.rs & cleaner.rs)',
+  'Scoped unsafe Rust (#![deny(unsafe_code)]) — chỉ 3 hàm Win32 trong 2 module cô lập (ram.rs & cleaner.rs)',
   'Capabilities tối thiểu — không cấp quyền shell, fs, http cho frontend',
   'Strict CSP (connect-src none, freezePrototype: true) chống XSS/rò rỉ dữ liệu',
   'Gọi trực tiếp System32 bằng path tuyệt đối + mảng tham số (zero command injection)',
   'Kiểm tra path containment + chặn symlink/junction khi dọn rác & backup config',
   'SQLite parameterized queries 100% — chống SQL injection & lưu audit log cục bộ',
+  'Allow-list cứng SafeServiceId (services.rs) — khóa chặt không chạm Vanguard/OS',
+  'Cập nhật tự động ký số Ed25519 (tauri-plugin-updater) qua GitHub Releases',
 ];
 
 export function SecurityPage({ snapshots, whitelist, onRestoreAll }: SecurityPageProps) {

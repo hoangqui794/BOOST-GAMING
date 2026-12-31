@@ -207,8 +207,14 @@ export function OverviewPage({
               <p
                 className={`num text-[88px] leading-[0.95] font-bold ${usageText(metrics?.memoryUsagePercent ?? 0)}`}
               >
-                {metrics ? metrics.memoryUsagePercent.toFixed(0) : '—'}
-                <span className="text-4xl">%</span>
+                {metrics ? (
+                  <>
+                    {metrics.memoryUsagePercent.toFixed(0)}
+                    <span className="text-4xl">%</span>
+                  </>
+                ) : (
+                  '—'
+                )}
               </p>
               <p className="text-mute">
                 {metrics
@@ -293,9 +299,7 @@ export function OverviewPage({
       <Section title="Game Riot">
         <ul>
           {RIOT_TITLES.map((title) => {
-            const running = metrics?.activeGames.find(
-              (g) => g.processName.toLowerCase() === title.proc.toLowerCase(),
-            );
+            const running = metrics?.activeGames.find((g) => g.id === title.id);
             return (
               <li
                 key={title.id}

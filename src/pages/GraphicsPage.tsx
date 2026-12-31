@@ -85,9 +85,12 @@ export function GraphicsPage({
         ) : !overview || overview.gpus.length === 0 ? (
           <Empty>Chưa đọc được thông tin GPU từ Windows.</Empty>
         ) : (
-          <div className="space-y-5">
-            {overview.gpus.map((gpu) => (
-              <div key={`${gpu.name}-${gpu.driverVersion}`}>
+          <div className="space-y-4">
+            {overview.gpus.map((gpu, idx) => (
+              <div
+                key={`${gpu.name}-${gpu.driverVersion}-${idx}`}
+                className="border-t border-line pt-4 first:border-t-0 first:pt-0"
+              >
                 <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-3">
                   <div className="min-w-0">
                     <p className="font-display text-2xl leading-tight font-semibold">{gpu.name}</p>
@@ -97,7 +100,7 @@ export function GraphicsPage({
                     </p>
                   </div>
                   <p className="num text-4xl leading-none font-bold">
-                    {gpu.refreshRateHz ?? '—'} Hz
+                    {gpu.refreshRateHz !== null ? `${gpu.refreshRateHz} Hz` : '—'}
                     {gpu.maxRefreshRateHz && (
                       <span className="text-lg font-normal text-mute">
                         {' '}
@@ -125,9 +128,9 @@ export function GraphicsPage({
         title="Thiết lập theo game"
         note="Chỉ chỉnh các mục có sẵn trong menu game, không ReShade, không hook. File gốc được sao lưu tự động; đang mở game thì app sẽ từ chối sửa."
       >
-        <div className="grid gap-x-8 gap-y-6 min-[860px]:grid-cols-2 min-[1080px]:grid-cols-3">
+        <div className="grid gap-x-5 gap-y-6 min-[860px]:grid-cols-2 min-[1100px]:grid-cols-3">
           {games.map((game) => (
-            <div key={game.id}>
+            <div key={game.id} className="flex flex-col">
               <div className="flex flex-col items-start gap-1.5">
                 <h3 className="text-lg leading-tight font-semibold">{game.title}</h3>
                 <Badge tone={game.configFound ? 'ok' : 'neutral'}>
@@ -135,16 +138,18 @@ export function GraphicsPage({
                 </Badge>
               </div>
 
-              <div className="mt-3 space-y-1.5">
+              <div className="mt-3 mb-4 space-y-1.5">
                 {PRESET_LABELS.map((preset) => (
                   <button
                     key={preset.id}
                     type="button"
                     onClick={() => onApplyPreset(game.id, preset.id)}
-                    className="group flex w-full items-center justify-between gap-4 rounded-md bg-raised px-4 py-2.5 text-left transition-colors hover:bg-brand"
+                    className="group flex w-full items-center justify-between gap-3 rounded-md bg-raised px-3 py-2.5 text-left transition-colors hover:bg-brand"
                   >
                     <span className="min-w-0">
-                      <span className="block font-semibold">{preset.label}</span>
+                      <span className="block font-semibold group-hover:text-white">
+                        {preset.label}
+                      </span>
                       <span className="block text-[13px] text-mute group-hover:text-white">
                         {preset.desc}
                       </span>
@@ -156,7 +161,7 @@ export function GraphicsPage({
                 ))}
               </div>
 
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
+              <div className="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
                 <div>
                   <p className="font-semibold">GPU rời hiệu năng cao</p>
                   <p

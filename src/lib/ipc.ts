@@ -153,7 +153,7 @@ const DEMO_PREVIEW: PreviewChange[] = [
   {
     category: 'QoS',
     target: 'HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\QoS',
-    action: 'Ưu tiên gói tin DSCP 46 cho VALORANT-Win64-Shipping.exe & League of Legends.exe',
+    action: 'Ưu tiên gói tin DSCP 46 cho VALORANT-Win64-Shipping.exe, TFTClient-Win64-Shipping.exe & League of Legends.exe',
     requiresAdmin: true,
     vanguardSafe: true,
     reversible: true,
@@ -174,6 +174,8 @@ const DEMO_WHITELIST = [
   'vgk.sys',
   'riotclientservices.exe',
   'valorant-win64-shipping.exe',
+  'tftclient-win64-shipping.exe',
+  'tftclient.exe',
   'league of legends.exe',
   'leagueclientux.exe',
   'memory compression',
@@ -336,8 +338,8 @@ const DEMO_JUNK_REPORTS: JunkCategoryReport[] = [
   },
   {
     id: 'riot_logs',
-    label: 'Nhật ký cũ Riot / Valorant / LoL',
-    description: 'Log cũ từ Riot Client, Valorant và Liên Minh Huyền Thoại.',
+    label: 'Nhật ký cũ Riot / Valorant / TFT / LoL',
+    description: 'Log cũ từ Riot Client, Valorant, Đấu Trường Chân Lý (TFT) và Liên Minh Huyền Thoại.',
     bytes: 82 * 1024 * 1024,
     fileCount: 54,
     recommendedDefault: true,

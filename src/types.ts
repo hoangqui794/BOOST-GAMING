@@ -207,6 +207,7 @@ export interface IpcError {
 }
 
 export type NavTab = 'overview' | 'network' | 'graphics' | 'optimizer' | 'security';
+export type OptimizerView = 'auto' | 'cleaner' | 'startup' | 'services' | 'commands';
 
 /** How many CPU/RAM samples the overview chart keeps (one every 5 s while visible). */
 export const HISTORY_SLOTS = 60;

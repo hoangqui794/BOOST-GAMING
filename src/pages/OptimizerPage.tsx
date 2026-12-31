@@ -17,6 +17,7 @@ import type {
   AutomationStatus,
   CleanupTarget,
   JunkCategoryReport,
+  OptimizerView,
   PowerPlanMode,
   PreviewChange,
   SafeServiceId,
@@ -25,6 +26,9 @@ import type {
 } from '../types';
 
 interface OptimizerPageProps {
+  view: OptimizerView;
+  onViewChange: (view: OptimizerView) => void;
+  loading: boolean;
   activePowerPlan: string | null;
   automation: AutomationStatus | null;
   trimming: boolean;
@@ -53,8 +57,6 @@ const POWER_MODES: Array<{ id: PowerPlanMode; label: string; desc: string }> = [
   { id: 'power_saver', label: 'Power Saver', desc: 'Tiết kiệm pin (không khuyên dùng khi chơi)' },
 ];
 
-type OptimizerView = 'auto' | 'cleaner' | 'startup' | 'services' | 'commands';
-
 const VIEWS: Array<{ id: OptimizerView; label: string }> = [
   { id: 'auto', label: 'Tự động & nguồn điện' },
   { id: 'cleaner', label: 'Dọn rác' },
@@ -73,6 +75,9 @@ const SERVICE_STATUS: Record<string, string> = {
 const RAM_THRESHOLDS = [65, 75, 80, 85] as const;
 
 export function OptimizerPage({
+  view,
+  onViewChange,
+  loading,
   activePowerPlan,
   automation,
   trimming,
@@ -94,7 +99,6 @@ export function OptimizerPage({
   onToggleService,
 }: OptimizerPageProps) {
   const settings = automation?.settings;
-  const [view, setView] = useState<OptimizerView>('auto');
   const [selectedTargets, setSelectedTargets] = useState<CleanupTarget[]>([
     'user_temp',
     'windows_temp',
@@ -157,8 +161,8 @@ export function OptimizerPage({
             key={v.id}
             type="button"
             aria-pressed={view === v.id}
-            onClick={() => setView(v.id)}
-            className={`h-9 rounded-md px-3.5 text-[13px] font-semibold transition-colors ${
+            onClick={() => onViewChange(v.id)}
+            className={`h-10 rounded-md px-3.5 text-[13px] font-semibold transition-colors ${
               view === v.id ? 'bg-brand text-white' : 'text-mute hover:bg-raised hover:text-ink'
             }`}
           >
@@ -166,6 +170,17 @@ export function OptimizerPage({
           </button>
         ))}
       </div>
+
+      {view === 'auto' && !settings &&
+        (loading ? (
+          <div className="h-56 animate-pulse rounded-lg bg-panel" />
+        ) : (
+          <Section title="Tự động hóa">
+            <Empty>
+              Chưa đọc được cấu hình tự động hóa. Bấm Làm mới ở trang Tổng quan để thử lại.
+            </Empty>
+          </Section>
+        ))}
 
       {view === 'auto' && settings && (
         <>
@@ -234,7 +249,7 @@ export function OptimizerPage({
                     type="button"
                     aria-pressed={settings.ramThresholdPercent === th}
                     onClick={() => patch({ ramThresholdPercent: th })}
-                    className={`num h-9 rounded-md px-3 text-[15px] transition-colors ${
+                    className={`num h-10 rounded-md px-3 text-[15px] transition-colors ${
                       settings.ramThresholdPercent === th
                         ? 'bg-brand text-white'
                         : 'bg-raised text-ink hover:bg-line'
@@ -446,7 +461,7 @@ export function OptimizerPage({
                       <Button
                         size="sm"
                         variant={isRunning ? 'secondary' : 'primary'}
-                        disabled={svc.status === 'not_installed'}
+                        disabled={svc.status === 'not_installed' || svc.status === 'pending'}
                         onClick={() => onToggleService(svc.id, !isRunning)}
                         aria-label={`${isRunning ? 'Tạm dừng' : 'Bật lại'} ${svc.displayName}`}
                       >

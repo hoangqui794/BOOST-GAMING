@@ -35,7 +35,7 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 const BUTTON_SIZES = {
-  sm: 'h-8 px-3 text-[13px]',
+  sm: 'h-9 px-3 text-[13px]',
   md: 'h-10 px-4 text-sm',
   lg: 'h-12 px-6 text-base',
 };
@@ -116,7 +116,7 @@ export function Switch({
       aria-checked={checked}
       aria-label={label}
       onClick={() => onChange(!checked)}
-      className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
+      className={`relative h-6 w-11 shrink-0 rounded-full transition-colors after:content-[''] after:absolute after:-inset-y-2.5 after:-inset-x-1 ${
         checked ? 'bg-brand hover:bg-brand-hover' : 'bg-[#55555e] hover:bg-[#666670]'
       }`}
     >

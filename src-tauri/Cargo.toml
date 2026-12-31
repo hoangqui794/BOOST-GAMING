@@ -1,6 +1,6 @@
 [package]
 name = "riotboost"
-version = "0.5.1"
+version = "0.5.2"
 description = "Open-source, Vanguard-safe game optimizer, graphics tuner, and local network booster for Valorant, League of Legends, and TFT."
 authors = ["RiotBoost Contributors"]
 license = "MIT"

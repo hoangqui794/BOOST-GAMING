@@ -150,8 +150,14 @@ export function NetworkPage({
                 hasSamples ? TIER_TEXT[getPingTier(latest)] : 'text-mute'
               }`}
             >
-              {latest !== null ? latest.toFixed(0) : '—'}
-              <span className="text-2xl"> ms</span>
+              {latest !== null ? (
+                <>
+                  {latest.toFixed(0)}
+                  <span className="text-2xl"> ms</span>
+                </>
+              ) : (
+                '—'
+              )}
             </p>
             <p className="mt-2 text-[13px] text-mute">
               {!hasSamples

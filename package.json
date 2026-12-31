@@ -1,7 +1,7 @@
 {
   "name": "riotboost",
   "private": true,
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Open-source, Vanguard-safe desktop game optimizer, graphics tuner, and local network booster for Valorant, League of Legends, and TFT.",
   "license": "MIT",
   "type": "module",

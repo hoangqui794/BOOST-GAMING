@@ -54,6 +54,7 @@ import type {
   MetricSample,
   NavTab,
   NetworkTweaksStatus,
+  OptimizerView,
   PingBenchmarkResult,
   PowerPlanMode,
   PreviewChange,
@@ -65,9 +66,12 @@ import type {
 } from './types';
 
 interface ToastState {
+  id: number;
   kind: 'success' | 'error';
   message: string;
 }
+
+let nextToastId = 1;
 
 function extractErrorMessage(err: unknown): string {
   if (err && typeof err === 'object' && 'message' in err && typeof err.message === 'string') {
@@ -79,6 +83,7 @@ function extractErrorMessage(err: unknown): string {
 
 export function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('overview');
+  const [optimizerView, setOptimizerView] = useState<OptimizerView>('auto');
   const [metrics, setMetrics] = useState<SystemMetrics | null>(null);
   const [history, setHistory] = useState<MetricSample[]>([]);
   const [graphics, setGraphics] = useState<GraphicsOverview | null>(null);
@@ -105,7 +110,7 @@ export function App() {
   const isDemoMode = !isTauriRuntime();
 
   const showToast = useCallback((kind: 'success' | 'error', message: string) => {
-    setToast({ kind, message });
+    setToast({ id: nextToastId++, kind, message });
   }, []);
 
   useEffect(() => {
@@ -432,6 +437,9 @@ export function App() {
 
           {activeTab === 'optimizer' && (
             <OptimizerPage
+              view={optimizerView}
+              onViewChange={setOptimizerView}
+              loading={loading}
               activePowerPlan={metrics?.activePowerPlan ?? null}
               automation={metrics?.automation ?? null}
               trimming={trimming}
@@ -464,10 +472,14 @@ export function App() {
         </div>
       </main>
 
-      <div role="status" aria-live="polite" className="fixed right-6 bottom-6 z-50 max-w-md">
+      <div
+        role={toast?.kind === 'error' ? 'alert' : 'status'}
+        aria-live={toast?.kind === 'error' ? 'assertive' : 'polite'}
+        className="fixed right-6 bottom-6 z-50 max-w-md"
+      >
         {toast && (
           <div
-            key={toast.message}
+            key={toast.id}
             className="toast flex items-start gap-3 rounded-lg bg-ink py-3 pr-2 pl-4 text-ground shadow-xl shadow-black/50"
           >
             {toast.kind === 'success' ? (
@@ -480,7 +492,7 @@ export function App() {
               type="button"
               onClick={() => setToast(null)}
               aria-label="Đóng thông báo"
-              className="-my-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-md hover:bg-black/10 focus-visible:outline-brand"
+              className="-my-1.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-md hover:bg-black/10 focus-visible:outline-brand"
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
