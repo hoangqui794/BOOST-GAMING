@@ -10,7 +10,7 @@ interface SecurityPageProps {
 }
 
 const SECURITY_PILLARS = [
-  'Scoped unsafe Rust (#![deny(unsafe_code)]) — chỉ gọi Win32 trong 3 module cô lập (ram.rs, cleaner.rs & elevation.rs)',
+  'Scoped unsafe Rust (#![deny(unsafe_code)]) — chỉ gọi Win32 trong 4 module cô lập (ram.rs, cleaner.rs, elevation.rs & fps.rs)',
   'Capabilities tối thiểu — không cấp quyền shell, fs, http cho frontend',
   'Strict CSP (connect-src none, freezePrototype: true) chống XSS/rò rỉ dữ liệu',
   'Gọi trực tiếp System32 bằng path tuyệt đối + mảng tham số (zero command injection)',

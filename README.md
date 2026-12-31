@@ -53,7 +53,7 @@ Settings and history stay in `%LOCALAPPDATA%\ZapBoost`. Delete that folder if yo
 | Page | What it does |
 |---|---|
 | **Tổng quan** (Overview) | Shows RAM and CPU use, frees RAM, lists installed games and the background apps using the most memory |
-| **Hiệu năng** (Performance) | Records GPU, CPU, temperature and RAM while you play and says what is holding FPS back. GPU readings need an NVIDIA card |
+| **Hiệu năng** (Performance) | Records GPU, CPU, temperature and RAM while you play and says what is holding FPS back. Can also measure average FPS and 1% low. GPU readings need an NVIDIA card |
 | **Mạng** (Network) | Measures ping, compares four public DNS servers with your provider's own, can keep the fastest one in use, and sets network priority and TCP options |
 | **Đồ họa game** (Game graphics) | Applies three graphics levels to Riot games, raises a low FPS limit in Teamfight Tactics and assigns the dedicated GPU |
 | **Tối ưu hệ thống** (System) | Controls automatic boosting, junk cleanup, startup apps, power plans and seven optional Windows services |
@@ -75,7 +75,7 @@ You can turn boosting off for individual games outside Riot's.
 - **Ping in a match rarely changes.** DNS mainly affects how quickly connections start, and most shooters do not use TCP during play.
 - **Some actions need administrator rights:** DNS, network priority, TCP options and Windows services. Windows asks for permission, then ZapBoost restarts and finishes the job.
 - **Cleanup cannot be undone.** Temporary files are deleted only if they are older than 24 hours, and the Recycle Bin is never selected for you.
-- **You type in the FPS yourself** on the Performance page, because ZapBoost does not read anything from the game.
+- **FPS measuring is off by default.** It uses Event Tracing for Windows, which reports finished frames without touching the game. Measuring Riot's games is a separate switch, because Riot does not approve third-party tools. Games that use Vulkan or OpenGL cannot be measured.
 
 ## Privacy and safety
 
@@ -134,6 +134,7 @@ src-tauri/
   src/games.rs           Finds installed games
   src/detector.rs        Finds running games and background apps
   src/perf.rs            Records hardware load per play session
+  src/fps.rs             Counts frames with Event Tracing for Windows
   src/graphics.rs        Graphics levels, FPS limit and GPU assignment
   src/dns.rs             DNS measurement and automatic DNS choice
   src/network.rs         Ping, DNS settings, network priority and TCP options
@@ -151,8 +152,8 @@ src-tauri/
 2. Commit, then push a matching tag:
 
    ```powershell
-   git tag v0.7.0
-   git push origin main v0.7.0
+   git tag v0.7.1
+   git push origin main v0.7.1
    ```
 
 GitHub Actions tests, builds and signs the installer, then publishes the release. It needs the repository secret `TAURI_SIGNING_PRIVATE_KEY`, plus `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` if the key has a password. Never commit the key.

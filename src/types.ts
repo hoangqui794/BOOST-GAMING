@@ -281,8 +281,21 @@ export interface PerfSession {
   heatLimitedShare: number;
   fpsCap: number | null;
   fpsCapLow: boolean;
+  /** Measured frame rate; null when measuring was off or the game reports no frames. */
+  fpsAvg: number | null;
+  /** The frame rate that 99% of frames reach or beat. */
+  fpsLow: number | null;
+  /** Typed in by the player when nothing was measured. */
   fpsSeen: number | null;
   bottleneck: Bottleneck;
+}
+
+export interface FpsStatus {
+  enabled: boolean;
+  /** Riot's games run under Vanguard, so measuring them is a separate choice. */
+  riotGames: boolean;
+  measuring: boolean;
+  problem: 'needs_admin' | 'failed' | null;
 }
 
 export interface PerfReport {
@@ -290,6 +303,8 @@ export interface PerfReport {
   liveGpu: GpuSample | null;
   liveCpuPercent: number | null;
   liveRamFreeMb: number | null;
+  liveFps: number | null;
+  fps: FpsStatus;
   sessions: PerfSession[];
 }
 

@@ -1,12 +1,23 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { Badge, Empty, Notice, PageHeader, Section, Table } from '../components/ui';
+import {
+  Badge,
+  Empty,
+  Notice,
+  PageHeader,
+  Section,
+  SettingRow,
+  Switch,
+  Table,
+} from '../components/ui';
 import { formatDuration, formatMbToGb, formatUnixTime } from '../lib/format';
-import { getPerformanceReport, setSessionFps } from '../lib/ipc';
+import { getPerformanceReport, setFpsMeter, setSessionFps } from '../lib/ipc';
 import type { Bottleneck, PerfReport, PerfSession } from '../types';
 
 interface PerformancePageProps {
   /** The "raise TFT's FPS limit" notice, when it applies. */
   fpsCapNotice: ReactNode;
+  /** Restarts the app as administrator; empty when it already is. */
+  adminAction: ReactNode;
   onError: (message: string) => void;
 }
 
@@ -86,7 +97,7 @@ function FpsInput({ session, onSave }: { session: PerfSession; onSave: (fps: num
   );
 }
 
-export function PerformancePage({ fpsCapNotice, onError }: PerformancePageProps) {
+export function PerformancePage({ fpsCapNotice, adminAction, onError }: PerformancePageProps) {
   const [report, setReport] = useState<PerfReport | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -116,11 +127,37 @@ export function PerformancePage({ fpsCapNotice, onError }: PerformancePageProps)
     }
   };
 
+  const saveFpsMeter = async (enabled: boolean, riotGames: boolean) => {
+    try {
+      await setFpsMeter(enabled, riotGames);
+      await refresh();
+    } catch {
+      onError('Chưa lưu được cài đặt đo FPS. Hãy thử lại.');
+    }
+  };
+
   const live = report?.live ?? null;
+  const fps = report?.fps ?? null;
   const gpu = report?.liveGpu ?? null;
   const sessions = report?.sessions ?? [];
 
+  const isRiotGame = live !== null && live.game in GAME_NAMES;
+  const fpsNote = !fps?.enabled
+    ? 'Đang tắt đo FPS'
+    : isRiotGame && !fps.riotGames
+      ? 'Chưa bật cho game Riot'
+      : live?.fpsAvg != null
+        ? `Trung bình ${live.fpsAvg.toFixed(0)}${live.fpsLow !== null ? `, 1% thấp ${live.fpsLow.toFixed(0)}` : ''}`
+        : fps.measuring
+          ? 'Đang chờ khung hình'
+          : 'Chưa đo được';
+
   const readouts = [
+    {
+      label: 'FPS',
+      value: report?.liveFps != null ? report.liveFps.toFixed(0) : '—',
+      note: fpsNote,
+    },
     {
       label: 'GPU',
       value: gpu?.usagePercent != null ? `${gpu.usagePercent.toFixed(0)}%` : '—',
@@ -169,7 +206,7 @@ export function PerformancePage({ fpsCapNotice, onError }: PerformancePageProps)
             <p className="mt-1 text-mute">
               {VERDICTS[live.bottleneck].advice} Đã ghi {formatDuration(live.durationSecs)}.
             </p>
-            <dl className="mt-5 grid grid-cols-3 gap-x-4 gap-y-4 border-t border-line pt-4 min-[1000px]:grid-cols-5">
+            <dl className="mt-5 grid grid-cols-3 gap-x-4 gap-y-4 border-t border-line pt-4">
               {readouts.map((r) => (
                 <div key={r.label} className="min-w-0">
                   <dt className="text-[13px] text-mute">{r.label}</dt>
@@ -184,14 +221,51 @@ export function PerformancePage({ fpsCapNotice, onError }: PerformancePageProps)
         )}
       </Section>
 
+      <Section title="Đo FPS tự động">
+        {fps?.problem && (
+          <div className="mb-4 flex flex-wrap items-center gap-3">
+            <div className="min-w-0 flex-1 basis-72">
+              <Notice tone="warn">
+                {fps.problem === 'needs_admin'
+                  ? 'Windows chỉ cho đo FPS khi app có quyền Admin.'
+                  : 'Windows chưa cho đo FPS lúc này. App sẽ tự thử lại.'}
+              </Notice>
+            </div>
+            {fps.problem === 'needs_admin' && adminAction}
+          </div>
+        )}
+        <SettingRow
+          title="Đo FPS khi chơi"
+          note="Windows báo cho app mỗi khi game vẽ xong một khung hình. App không chèn gì và không đọc bộ nhớ game. Game dùng Vulkan hoặc OpenGL sẽ không đo được."
+        >
+          <Switch
+            label="Đo FPS khi chơi"
+            checked={fps?.enabled ?? false}
+            onChange={(enabled) => void saveFpsMeter(enabled, fps?.riotGames ?? false)}
+          />
+        </SettingRow>
+        {fps?.enabled && (
+          <SettingRow
+            title="Đo cả trong game Riot"
+            note="Valorant, TFT và Liên Minh có Vanguard bảo vệ. Cách đo này không can thiệp vào game, nhưng Riot không xác nhận công cụ nào là an toàn. Bạn tự quyết định khi bật."
+          >
+            <Switch
+              label="Đo FPS cả trong game Riot"
+              checked={fps.riotGames}
+              onChange={(riotGames) => void saveFpsMeter(true, riotGames)}
+            />
+          </SettingRow>
+        )}
+      </Section>
+
       <Section
         title="So sánh các lần chơi"
-        note="Nhập FPS bạn thấy trong game để so trước và sau mỗi lần chỉnh. Lần chơi dưới 2 phút không được lưu."
+        note="1% thấp là mức FPS lúc game giật nhất: càng gần trung bình thì game càng mượt. Lần nào chưa đo thì bạn có thể tự nhập. Lần chơi dưới 2 phút không được lưu."
       >
         {sessions.length === 0 ? (
           <Empty>Chưa có lần chơi nào. Giữ app chạy ở khay hệ thống khi bạn chơi.</Empty>
         ) : (
-          <Table head={['Lần chơi', 'FPS bạn thấy', 'GPU', 'Nóng nhất', 'CPU', 'RAM trống ít nhất', 'Kết luận']}>
+          <Table head={['Lần chơi', 'FPS', 'GPU', 'Nóng nhất', 'CPU', 'RAM trống', 'Kết luận']}>
             {sessions.map((s) => (
               <tr key={s.id}>
                 <td>
@@ -208,7 +282,16 @@ export function PerformancePage({ fpsCapNotice, onError }: PerformancePageProps)
                   </p>
                 </td>
                 <td>
-                  <FpsInput session={s} onSave={(fps) => void saveFps(s.id, fps)} />
+                  {s.fpsAvg !== null ? (
+                    <>
+                      <p className="num text-lg leading-tight font-semibold">{s.fpsAvg.toFixed(0)}</p>
+                      {s.fpsLow !== null && (
+                        <p className="num whitespace-nowrap text-mute">1% thấp {s.fpsLow.toFixed(0)}</p>
+                      )}
+                    </>
+                  ) : (
+                    <FpsInput session={s} onSave={(value) => void saveFps(s.id, value)} />
+                  )}
                 </td>
                 <td className="num">
                   {s.gpuAvg !== null ? `${s.gpuAvg.toFixed(0)}%` : '—'}

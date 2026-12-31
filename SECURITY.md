@@ -5,7 +5,7 @@ ZapBoost is an open-source desktop utility that interacts with Windows settings 
 ## Core Security Guarantees
 
 1. **Scoped `unsafe` Rust (`#![deny(unsafe_code)]`)**
-   - `unsafe` is denied crate-wide (`src-tauri/src/lib.rs`, `src-tauri/src/main.rs`), except isolated, audited Win32 FFI helpers: `SetProcessWorkingSetSize` and read-only `K32GetPerformanceInfo` in `src-tauri/src/ram.rs` (only non-protected PIDs filtered by `whitelist.rs`), and `SHQueryRecycleBinW` / `SHEmptyRecycleBinW` in `src-tauri/src/cleaner.rs` (explicit confirmation required), and `ShellExecuteW` in `src-tauri/src/elevation.rs` (restarts ZapBoost's own executable through the Windows UAC prompt; the only data it carries over is a value of the closed `AdminAction` enum).
+   - `unsafe` is denied crate-wide (`src-tauri/src/lib.rs`, `src-tauri/src/main.rs`), except isolated, audited Win32 FFI helpers: `SetProcessWorkingSetSize` and read-only `K32GetPerformanceInfo` in `src-tauri/src/ram.rs` (only non-protected PIDs filtered by `whitelist.rs`), and `SHQueryRecycleBinW` / `SHEmptyRecycleBinW` in `src-tauri/src/cleaner.rs` (explicit confirmation required), and `ShellExecuteW` in `src-tauri/src/elevation.rs` (restarts ZapBoost's own executable through the Windows UAC prompt; the only data it carries over is a value of the closed `AdminAction` enum), and the Event Tracing for Windows calls in `src-tauri/src/fps.rs` (opt-in; limited to the measured process and to frame-presented events).
    - Windows service controls in `src-tauri/src/services.rs` accept strictly the 7-item `SafeServiceId` allow-list via `sc.exe` — impossible to pause or stop `vgc`, `WinDefend`, `Dhcp`, or core OS services.
 2. **Strict Tauri 2 Least-Privilege Capabilities**
    - `withGlobalTauri: false` prevents exposing Tauri internals to `window`.
@@ -20,7 +20,7 @@ ZapBoost is an open-source desktop utility that interacts with Windows settings 
    - No DLL injection, no DirectX/Vulkan hooks, no memory reading/writing, no unsigned kernel drivers.
 5. **Path Traversal & Symlink Protection**
    - Config editing (`game.cfg` for LoL, `GameUserSettings.ini` for Valorant/TFT) only accepts allow-listed graphics keys and TFT's own FPS limit, validates numeric/boolean bounds, verifies the target game is **not running**, creates an atomic backup in `%LOCALAPPDATA%\ZapBoost\`, and writes via temp file + atomic replace.
-   - Performance recording (`src-tauri/src/perf.rs`) reads only system-wide CPU/RAM and NVIDIA driver sensors (`System32\nvidia-smi.exe`, fixed read-only arguments). It never reads the game process, and results stay in the local SQLite database.
+   - Performance recording (`src-tauri/src/perf.rs`) reads only system-wide CPU/RAM and NVIDIA driver sensors (`System32\nvidia-smi.exe`, fixed read-only arguments). Optional FPS measuring listens to events that Windows itself emits; ZapBoost never reads or writes the game's memory. Results stay in the local SQLite database.
    - Temp cleaner checks strict canonical parent containment, skips symlinks/reparse points, and leaves temporary files younger than 24 hours alone.
 6. **Parameterized SQLite Queries Only**
    - Every database query in `rollback.rs` uses bound parameters (`params![]`), eliminating SQL injection.

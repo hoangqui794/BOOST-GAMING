@@ -644,6 +644,7 @@ export function App() {
             {activeTab === 'performance' && (
               <PerformancePage
                 fpsCapNotice={fpsCapNotice}
+                adminAction={adminAction}
                 onError={(message) => showToast('error', message)}
               />
             )}

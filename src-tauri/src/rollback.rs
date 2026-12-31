@@ -76,6 +76,19 @@ impl RollbackStore {
                  fps_seen INTEGER
              );",
         )?;
+        // Added in v0.7.0; older databases lack these columns.
+        for column in ["fps_avg", "fps_low"] {
+            let exists: bool = conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('perf_sessions') WHERE name = ?1)",
+                params![column],
+                |row| row.get(0),
+            )?;
+            if !exists {
+                conn.execute_batch(&format!(
+                    "ALTER TABLE perf_sessions ADD COLUMN {column} REAL;"
+                ))?;
+            }
+        }
         Ok(())
     }
 
@@ -156,8 +169,9 @@ impl RollbackStore {
         conn.execute(
             "INSERT INTO perf_sessions (game, started_at_unix, duration_secs, cpu_avg,
                  ram_free_min_mb, gpu_avg, gpu_temp_max, gpu_power_limit_w, gpu_power_max_w,
-                 power_limited_share, heat_limited_share, fps_cap, fps_cap_low, fps_seen)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                 power_limited_share, heat_limited_share, fps_cap, fps_cap_low, fps_seen,
+                 fps_avg, fps_low)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
             params![
                 s.game,
                 s.started_at_unix,
@@ -173,6 +187,8 @@ impl RollbackStore {
                 s.fps_cap,
                 s.fps_cap_low,
                 s.fps_seen,
+                s.fps_avg,
+                s.fps_low,
             ],
         )?;
         Ok(conn.last_insert_rowid())
@@ -184,7 +200,7 @@ impl RollbackStore {
         let mut stmt = conn.prepare(
             "SELECT id, game, started_at_unix, duration_secs, cpu_avg, ram_free_min_mb, gpu_avg,
                  gpu_temp_max, gpu_power_limit_w, gpu_power_max_w, power_limited_share,
-                 heat_limited_share, fps_cap, fps_cap_low, fps_seen
+                 heat_limited_share, fps_cap, fps_cap_low, fps_seen, fps_avg, fps_low
              FROM perf_sessions ORDER BY id DESC LIMIT 20",
         )?;
         let rows = stmt.query_map([], |row| {
@@ -204,6 +220,8 @@ impl RollbackStore {
                 fps_cap: row.get(12)?,
                 fps_cap_low: row.get(13)?,
                 fps_seen: row.get(14)?,
+                fps_avg: row.get(15)?,
+                fps_low: row.get(16)?,
                 bottleneck: Bottleneck::None,
             };
             session.bottleneck = find_bottleneck(&session);
@@ -341,6 +359,29 @@ mod tests {
     }
 
     #[test]
+    fn upgrades_databases_without_fps_columns() {
+        let conn = Connection::open_in_memory().expect("db");
+        conn.execute_batch(
+            "CREATE TABLE perf_sessions (id INTEGER PRIMARY KEY AUTOINCREMENT, game TEXT NOT NULL,
+                 started_at_unix INTEGER NOT NULL, duration_secs INTEGER NOT NULL,
+                 cpu_avg REAL NOT NULL, ram_free_min_mb INTEGER NOT NULL, gpu_avg REAL,
+                 gpu_temp_max REAL, gpu_power_limit_w REAL, gpu_power_max_w REAL,
+                 power_limited_share REAL NOT NULL, heat_limited_share REAL NOT NULL,
+                 fps_cap INTEGER, fps_cap_low INTEGER NOT NULL, fps_seen INTEGER);
+             INSERT INTO perf_sessions VALUES
+                 (1, 'valorant', 1, 600, 30, 4000, 50, 70, 45, 75, 0, 0, NULL, 0, 140);",
+        )
+        .expect("old schema");
+        let store = RollbackStore {
+            conn: Mutex::new(conn),
+        };
+        store.init_schema().expect("upgrade");
+        store.init_schema().expect("a second start changes nothing");
+        let rows = store.list_perf_sessions().expect("list");
+        assert_eq!((rows[0].fps_seen, rows[0].fps_avg), (Some(140), None));
+    }
+
+    #[test]
     fn stores_perf_sessions_newest_first_with_player_fps() {
         let store = RollbackStore::open_in_memory().expect("in-memory db");
         let mut session = PerfSession {
@@ -359,6 +400,8 @@ mod tests {
             fps_cap: Some(60),
             fps_cap_low: true,
             fps_seen: None,
+            fps_avg: Some(118.4),
+            fps_low: Some(71.0),
             bottleneck: Bottleneck::None,
         };
         let first = store.insert_perf_session(&session).expect("insert");
@@ -372,6 +415,10 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert_eq!((rows[0].gpu_avg, rows[0].fps_seen), (None, None));
         assert_eq!(rows[1].fps_seen, Some(118));
+        assert_eq!(
+            (rows[1].fps_avg, rows[1].fps_low),
+            (Some(118.4), Some(71.0))
+        );
         assert_eq!(rows[1].bottleneck, Bottleneck::FpsCap);
     }
 

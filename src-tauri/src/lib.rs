@@ -7,6 +7,7 @@ pub mod detector;
 pub mod dns;
 pub mod elevation;
 pub mod error;
+pub mod fps;
 pub mod games;
 pub mod graphics;
 mod legacy;
@@ -273,6 +274,13 @@ fn get_performance_report(state: State<'_, AppState>) -> AppResult<PerfReport> {
     state.perf.report(&state.rollback)
 }
 
+#[tauri::command(async)]
+fn set_fps_meter(enabled: bool, riot_games: bool, state: State<'_, AppState>) -> AppResult<()> {
+    state
+        .perf
+        .set_fps_meter(enabled, riot_games, &state.rollback)
+}
+
 /// Stores the FPS the player read from the in-game counter. `None` clears it.
 #[tauri::command(async)]
 fn set_session_fps(id: i64, fps: Option<u32>, state: State<'_, AppState>) -> AppResult<()> {
@@ -517,7 +525,7 @@ pub fn run() {
     let monitor = Arc::new(ProcessMonitor::new());
     let automation = Arc::new(AutomationController::new(&rollback));
 
-    let perf = Arc::new(PerfRecorder::default());
+    let perf = Arc::new(PerfRecorder::new(&rollback));
     let auto_dns = Arc::new(AutoDns::new(&rollback));
 
     let watcher_dns = Arc::clone(&auto_dns);
@@ -612,6 +620,7 @@ pub fn run() {
             raise_tft_frame_cap,
             get_performance_report,
             set_session_fps,
+            set_fps_meter,
         ])
         .build(tauri::generate_context!())
         .expect("error while starting ZapBoost")

@@ -5,6 +5,7 @@ use serde::Serialize;
 use sysinfo::System;
 
 use crate::error::{AppError, AppResult};
+use crate::fps::{event_time_now, FpsMeter, FpsProblem, FpsReading, FrameStats};
 use crate::graphics;
 use crate::models::{DetectedGame, GameId};
 use crate::rollback::RollbackStore;
@@ -65,6 +66,9 @@ pub struct PerfSession {
     pub heat_limited_share: f32,
     pub fps_cap: Option<u32>,
     pub fps_cap_low: bool,
+    /// Measured frame rate; `None` when measuring was off or the game reports no frames.
+    pub fps_avg: Option<f32>,
+    pub fps_low: Option<f32>,
     /// Typed in by the player from the in-game counter; ZapBoost never reads the game itself.
     pub fps_seen: Option<u32>,
     pub bottleneck: Bottleneck,
@@ -78,8 +82,23 @@ pub struct PerfReport {
     pub live_gpu: Option<GpuSample>,
     pub live_cpu_percent: Option<f32>,
     pub live_ram_free_mb: Option<u64>,
+    pub live_fps: Option<f32>,
+    pub fps: FpsStatus,
     pub sessions: Vec<PerfSession>,
 }
+
+#[derive(Debug, Clone, Copy, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FpsStatus {
+    pub enabled: bool,
+    /// Riot's games run under Vanguard, so measuring them is a separate choice.
+    pub riot_games: bool,
+    pub measuring: bool,
+    pub problem: Option<FpsProblem>,
+}
+
+const KEY_FPS_ENABLED: &str = "fps_meter_enabled";
+const KEY_FPS_RIOT: &str = "fps_meter_riot_games";
 
 /// Names the first thing holding FPS back, most harmful first.
 pub fn find_bottleneck(s: &PerfSession) -> Bottleneck {
@@ -136,7 +155,7 @@ fn read_gpu_sample() -> Option<GpuSample> {
     parse_gpu_sample(&String::from_utf8_lossy(&output.stdout))
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 struct Recording {
     /// Riot games use their stable key, others their name.
     game: String,
@@ -155,6 +174,7 @@ struct Recording {
     last_cpu: f32,
     last_ram_free_mb: u64,
     last_gpu: Option<GpuSample>,
+    frames: Arc<Mutex<FrameStats>>,
 }
 
 impl Recording {
@@ -181,7 +201,15 @@ impl Recording {
             last_cpu: 0.0,
             last_ram_free_mb: 0,
             last_gpu: None,
+            frames: Arc::default(),
         }
+    }
+
+    fn fps(&self) -> FpsReading {
+        self.frames
+            .lock()
+            .map(|frames| frames.reading(event_time_now()))
+            .unwrap_or_default()
     }
 
     fn add(&mut self, cpu: f32, ram_free_mb: u64, gpu: Option<GpuSample>) {
@@ -213,6 +241,7 @@ impl Recording {
                 count as f32 / self.gpu_samples as f32
             }
         };
+        let fps = self.fps();
         let mut session = PerfSession {
             id: 0,
             game: self.game.clone(),
@@ -228,6 +257,8 @@ impl Recording {
             heat_limited_share: share(self.heat_limited),
             fps_cap: self.fps_cap,
             fps_cap_low: self.fps_cap_low,
+            fps_avg: fps.average,
+            fps_low: fps.low,
             fps_seen: None,
             bottleneck: Bottleneck::None,
         };
@@ -237,13 +268,86 @@ impl Recording {
 }
 
 /// Records hardware load while a game runs, so changes can be compared match by match.
-#[derive(Default)]
 pub struct PerfRecorder {
     game: Mutex<Option<DetectedGame>>,
     recording: Mutex<Option<Recording>>,
+    fps: Mutex<FpsStatus>,
+    meter: Mutex<Option<FpsMeter>>,
 }
 
 impl PerfRecorder {
+    pub fn new(store: &RollbackStore) -> Self {
+        let is_on =
+            |key: &str| matches!(store.get_setting(key), Ok(Some(value)) if value == "true");
+        Self {
+            game: Mutex::default(),
+            recording: Mutex::default(),
+            fps: Mutex::new(FpsStatus {
+                enabled: is_on(KEY_FPS_ENABLED),
+                riot_games: is_on(KEY_FPS_RIOT),
+                ..FpsStatus::default()
+            }),
+            meter: Mutex::default(),
+        }
+    }
+
+    pub fn set_fps_meter(
+        &self,
+        enabled: bool,
+        riot_games: bool,
+        store: &RollbackStore,
+    ) -> AppResult<()> {
+        store.set_setting(KEY_FPS_ENABLED, &enabled.to_string())?;
+        store.set_setting(KEY_FPS_RIOT, &riot_games.to_string())?;
+        {
+            let mut fps = self.fps.lock().map_err(|_| AppError::StateLock)?;
+            fps.enabled = enabled;
+            fps.riot_games = riot_games;
+            fps.problem = None;
+        }
+        // Take effect now rather than at the next sample.
+        self.update_meter();
+        Ok(())
+    }
+
+    /// Starts, moves or stops the frame counter to match the running game and the settings.
+    fn update_meter(&self) {
+        let game = self.game.lock().ok().and_then(|g| g.clone());
+        let frames = self
+            .recording
+            .lock()
+            .ok()
+            .and_then(|r| r.as_ref().map(|r| (r.name.clone(), Arc::clone(&r.frames))));
+        let (Ok(mut meter), Ok(mut fps)) = (self.meter.lock(), self.fps.lock()) else {
+            return;
+        };
+        let target = match (game, frames) {
+            (Some(game), Some((name, frames)))
+                if game.name == name && may_measure(&fps, game.id) =>
+            {
+                Some((game.pid, frames))
+            }
+            _ => None,
+        };
+        let Some((pid, frames)) = target else {
+            *meter = None;
+            fps.measuring = false;
+            return;
+        };
+        if meter.as_ref().is_some_and(|running| running.pid() == pid) {
+            return;
+        }
+        *meter = None;
+        match FpsMeter::start(pid, frames) {
+            Ok(started) => {
+                *meter = Some(started);
+                fps.problem = None;
+            }
+            Err(problem) => fps.problem = Some(problem),
+        }
+        fps.measuring = meter.is_some();
+    }
+
     /// Called by the automation watcher, which already looks for running games.
     pub fn set_active_game(&self, game: Option<&DetectedGame>) {
         if let Ok(mut guard) = self.game.lock() {
@@ -265,6 +369,8 @@ impl PerfRecorder {
             live_gpu: latest.and_then(|r| r.last_gpu),
             live_cpu_percent: latest.map(|r| r.last_cpu),
             live_ram_free_mb: latest.map(|r| r.last_ram_free_mb),
+            live_fps: latest.and_then(|r| r.fps().current),
+            fps: *self.fps.lock().map_err(|_| AppError::StateLock)?,
             live,
             sessions: store.list_perf_sessions()?,
         })
@@ -272,6 +378,10 @@ impl PerfRecorder {
 
     /// Stores the current session early, because the app is about to exit.
     pub fn finish(&self, store: &RollbackStore) {
+        // Windows would keep tracing after the app is gone.
+        if let Ok(mut meter) = self.meter.lock() {
+            *meter = None;
+        }
         let recording = self
             .recording
             .lock()
@@ -298,6 +408,7 @@ impl PerfRecorder {
             }
         };
         save_session(finished, store);
+        self.update_meter();
         if game.is_none() {
             return;
         }
@@ -314,6 +425,10 @@ impl PerfRecorder {
             }
         }
     }
+}
+
+fn may_measure(fps: &FpsStatus, riot_id: Option<GameId>) -> bool {
+    fps.enabled && (riot_id.is_none() || fps.riot_games)
 }
 
 fn save_session(recording: Option<Recording>, store: &RollbackStore) {
@@ -373,9 +488,36 @@ mod tests {
     }
 
     #[test]
+    fn measures_riot_games_only_when_allowed() {
+        let status = |enabled, riot_games| FpsStatus {
+            enabled,
+            riot_games,
+            ..FpsStatus::default()
+        };
+        let riot = Some(GameId::Valorant);
+        assert!(!may_measure(&status(false, true), None));
+        assert!(may_measure(&status(true, false), None));
+        assert!(!may_measure(&status(true, false), riot));
+        assert!(may_measure(&status(true, true), riot));
+
+        let store = RollbackStore::open_in_memory().expect("in-memory db");
+        let recorder = PerfRecorder::new(&store);
+        assert!(
+            !recorder.report(&store).expect("report").fps.enabled,
+            "off by default"
+        );
+        recorder.set_fps_meter(true, false, &store).expect("saved");
+        let fps = PerfRecorder::new(&store)
+            .report(&store)
+            .expect("report")
+            .fps;
+        assert!(fps.enabled && !fps.riot_games && !fps.measuring);
+    }
+
+    #[test]
     fn averages_a_session_and_names_the_bottleneck() {
         let mut rec = Recording::new(&game(), 1_000);
-        assert_eq!(rec.summary(1_000), None);
+        assert!(rec.summary(1_000).is_none());
         rec.add(40.0, 4_000, Some(sample("90, 70, 45, 45, 75, 0x4")));
         rec.add(60.0, 3_000, Some(sample("100, 76, 45, 45, 75, 0x4")));
         let s = rec.summary(1_200).expect("has samples");

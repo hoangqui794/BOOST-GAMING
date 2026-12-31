@@ -540,6 +540,8 @@ const DEMO_PERF: PerfReport = {
     heatLimitedShare: 0,
     fpsCap: 120,
     fpsCapLow: false,
+    fpsAvg: null,
+    fpsLow: null,
     fpsSeen: null,
     bottleneck: 'none',
   },
@@ -554,6 +556,8 @@ const DEMO_PERF: PerfReport = {
   },
   liveCpuPercent: 33,
   liveRamFreeMb: 3410,
+  liveFps: null,
+  fps: { enabled: false, riotGames: false, measuring: false, problem: null },
   sessions: [
     {
       id: 2,
@@ -570,6 +574,8 @@ const DEMO_PERF: PerfReport = {
       heatLimitedShare: 0,
       fpsCap: null,
       fpsCapLow: false,
+      fpsAvg: 171.6,
+      fpsLow: 96.2,
       fpsSeen: null,
       bottleneck: 'gpu_power',
     },
@@ -588,6 +594,8 @@ const DEMO_PERF: PerfReport = {
       heatLimitedShare: 0,
       fpsCap: 60,
       fpsCapLow: true,
+      fpsAvg: null,
+      fpsLow: null,
       fpsSeen: 60,
       bottleneck: 'fps_cap',
     },
@@ -597,6 +605,20 @@ const DEMO_PERF: PerfReport = {
 export async function getPerformanceReport(): Promise<PerfReport> {
   if (!isTauriRuntime()) return structuredClone(DEMO_PERF);
   return invoke<PerfReport>('get_performance_report');
+}
+
+export async function setFpsMeter(enabled: boolean, riotGames: boolean): Promise<void> {
+  if (!isTauriRuntime()) {
+    const measuring = enabled && riotGames;
+    DEMO_PERF.fps = { enabled, riotGames, measuring, problem: null };
+    DEMO_PERF.liveFps = measuring ? 119 : null;
+    if (DEMO_PERF.live) {
+      DEMO_PERF.live.fpsAvg = measuring ? 116.3 : null;
+      DEMO_PERF.live.fpsLow = measuring ? 74.8 : null;
+    }
+    return;
+  }
+  await invoke('set_fps_meter', { enabled, riotGames });
 }
 
 /** Stores the FPS the player read from the in-game counter; null clears it. */
