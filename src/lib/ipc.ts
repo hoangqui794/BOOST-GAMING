@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import type {
   ActionResult,
   AdminAction,
+  AutoDnsStatus,
   AutomationSettings,
   AutomationStatus,
   CleanupSummary,
@@ -105,10 +106,11 @@ function demoMetrics(): SystemMetrics {
 }
 
 const DEMO_DNS: PingBenchmarkResult[] = [
-  { id: 'cloudflare', label: 'Cloudflare (1.1.1.1)', targetIp: '1.1.1.1', avgMs: 14.2, jitterMs: 1.4, packetLossPercent: 0, samplesMs: [13.5, 14.8, 13.9, 14.6] },
-  { id: 'google', label: 'Google DNS (8.8.8.8)', targetIp: '8.8.8.8', avgMs: 21.6, jitterMs: 2.3, packetLossPercent: 0, samplesMs: [20.1, 22.8, 21.2, 22.3] },
-  { id: 'quad9', label: 'Quad9 (9.9.9.9)', targetIp: '9.9.9.9', avgMs: 32.1, jitterMs: 3.1, packetLossPercent: 0, samplesMs: [30.2, 34.0, 31.8, 32.4] },
-  { id: 'open_dns', label: 'OpenDNS (208.67.222.222)', targetIp: '208.67.222.222', avgMs: 41.8, jitterMs: 4.6, packetLossPercent: 0, samplesMs: [39.5, 44.1, 41.2, 42.4] },
+  { id: 'dhcp', label: 'Mặc định nhà mạng (DHCP)', targetIp: '192.168.1.1', latencyMs: 5.1, jitterMs: 0.6, packetLossPercent: 0 },
+  { id: 'cloudflare', label: 'Cloudflare (1.1.1.1)', targetIp: '1.1.1.1', latencyMs: 14.2, jitterMs: 1.4, packetLossPercent: 0 },
+  { id: 'quad9', label: 'Quad9 (9.9.9.9)', targetIp: '9.9.9.9', latencyMs: 32.1, jitterMs: 3.1, packetLossPercent: 0 },
+  { id: 'open_dns', label: 'OpenDNS (208.67.222.222)', targetIp: '208.67.222.222', latencyMs: 41.8, jitterMs: 4.6, packetLossPercent: 0 },
+  { id: 'google', label: 'Google DNS (8.8.8.8)', targetIp: '8.8.8.8', latencyMs: 81.6, jitterMs: 2.3, packetLossPercent: 0 },
 ];
 
 const DEMO_TWEAKS: NetworkTweaksStatus = {
@@ -246,6 +248,29 @@ export async function updateAutomationSettings(
 export async function benchmarkDnsServers(): Promise<PingBenchmarkResult[]> {
   if (!isTauriRuntime()) return DEMO_DNS;
   return invoke<PingBenchmarkResult[]>('benchmark_dns_servers');
+}
+
+const demoAutoDns: AutoDnsStatus = { enabled: false, lastCheckedUnix: null, message: null };
+
+export async function getAutoDns(): Promise<AutoDnsStatus> {
+  if (!isTauriRuntime()) return { ...demoAutoDns };
+  return invoke<AutoDnsStatus>('get_auto_dns');
+}
+
+/** Turning it on also runs the first check; the result message says what it did. */
+export async function setAutoDns(enabled: boolean): Promise<ActionResult> {
+  if (!isTauriRuntime()) {
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    demoAutoDns.enabled = enabled;
+    if (enabled) {
+      DEMO_TWEAKS.activeDns = 'dhcp';
+      DEMO_TWEAKS.customDns = null;
+      demoAutoDns.lastCheckedUnix = Math.floor(Date.now() / 1000);
+      demoAutoDns.message = 'Đã đổi từ Google DNS (82 ms) sang DNS nhà mạng (5 ms).';
+    }
+    return demoNoop(enabled ? 'Đã mô phỏng tự đổi DNS' : 'Đã tắt tự đổi DNS');
+  }
+  return invoke<ActionResult>('set_auto_dns', { enabled });
 }
 
 export async function probeSinglePing(preset: DnsPreset): Promise<LivePingPoint> {

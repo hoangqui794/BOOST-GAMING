@@ -4,6 +4,7 @@ pub mod automation;
 pub mod autostart;
 pub mod cleaner;
 pub mod detector;
+pub mod dns;
 pub mod elevation;
 pub mod error;
 pub mod games;
@@ -28,14 +29,15 @@ use tauri::{Manager, RunEvent, State, WindowEvent};
 
 use automation::AutomationController;
 use detector::ProcessMonitor;
+use dns::AutoDns;
 use elevation::AdminAction;
 use error::{AppError, AppResult};
 use games::GameScan;
 use models::{
-    ActionResult, AutomationSettings, AutomationStatus, CleanupSummary, CleanupTarget, DnsPreset,
-    GameId, GraphicsOverview, GraphicsPreset, JunkCategoryReport, LivePingPoint,
-    NetworkTweaksStatus, PingBenchmarkResult, PowerPlanMode, PreviewChange, RamCleanResult,
-    RollbackEntry, SafeServiceId, SafeServiceInfo, StartupAppEntry, SystemMetrics,
+    ActionResult, AutoDnsStatus, AutomationSettings, AutomationStatus, CleanupSummary,
+    CleanupTarget, DnsPreset, GameId, GraphicsOverview, GraphicsPreset, JunkCategoryReport,
+    LivePingPoint, NetworkTweaksStatus, PingBenchmarkResult, PowerPlanMode, PreviewChange,
+    RamCleanResult, RollbackEntry, SafeServiceId, SafeServiceInfo, StartupAppEntry, SystemMetrics,
 };
 use perf::{PerfRecorder, PerfReport};
 use rollback::RollbackStore;
@@ -46,6 +48,7 @@ pub struct AppState {
     pub rollback: Arc<RollbackStore>,
     pub automation: Arc<AutomationController>,
     pub perf: Arc<PerfRecorder>,
+    pub auto_dns: Arc<AutoDns>,
     /// Left over from before a restart as Administrator; handed to the UI once.
     pub startup_action: Mutex<Option<AdminAction>>,
 }
@@ -117,7 +120,28 @@ fn update_automation_settings(
 
 #[tauri::command(async)]
 fn benchmark_dns_servers() -> Vec<PingBenchmarkResult> {
-    network::benchmark_dns(4)
+    dns::benchmark()
+}
+
+#[tauri::command(async)]
+fn get_auto_dns(state: State<'_, AppState>) -> AutoDnsStatus {
+    state.auto_dns.status()
+}
+
+/// Turning it on also runs the first check, so the player sees a result right away.
+#[tauri::command(async)]
+fn set_auto_dns(enabled: bool, state: State<'_, AppState>) -> AppResult<ActionResult> {
+    state.auto_dns.set_enabled(enabled, &state.rollback)?;
+    if enabled {
+        return state.auto_dns.check(&state.rollback);
+    }
+    Ok(ActionResult {
+        ok: true,
+        message: "Đã tắt tự đổi DNS, giữ nguyên DNS đang dùng.".into(),
+        bytes_freed: None,
+        files_removed: None,
+        backup_id: None,
+    })
 }
 
 #[tauri::command(async)]
@@ -494,6 +518,9 @@ pub fn run() {
     let automation = Arc::new(AutomationController::new(&rollback));
 
     let perf = Arc::new(PerfRecorder::default());
+    let auto_dns = Arc::new(AutoDns::new(&rollback));
+
+    let watcher_dns = Arc::clone(&auto_dns);
 
     let watcher_perf = Arc::clone(&perf);
     let watcher_monitor = Arc::clone(&monitor);
@@ -514,6 +541,7 @@ pub fn run() {
             rollback,
             automation,
             perf,
+            auto_dns,
             startup_action: Mutex::new(elevation::startup_action()),
         })
         .setup(move |app| {
@@ -527,6 +555,7 @@ pub fn run() {
             }
             automation::recover_stale_auto_boost(&watcher_monitor, &watcher_rollback);
             perf::start_recorder(Arc::clone(&watcher_perf), Arc::clone(&watcher_rollback));
+            dns::start_auto_dns(watcher_dns, Arc::clone(&watcher_rollback));
             automation::start_background_watcher(
                 app.handle().clone(),
                 watcher_monitor,
@@ -549,6 +578,8 @@ pub fn run() {
             close_background_app,
             update_automation_settings,
             benchmark_dns_servers,
+            get_auto_dns,
+            set_auto_dns,
             probe_single_ping,
             get_network_tweaks_status,
             toggle_game_qos,

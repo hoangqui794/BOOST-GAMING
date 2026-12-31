@@ -24,7 +24,7 @@ You need 64-bit Windows 10 or 11. You do not need an administrator account.
 To check your download, compare its SHA-256 hash with the one GitHub shows next to the file:
 
 ```powershell
-Get-FileHash .\ZapBoost_0.6.0_x64-setup.exe
+Get-FileHash .\ZapBoost_*_x64-setup.exe
 ```
 
 ### First steps
@@ -54,7 +54,7 @@ Settings and history stay in `%LOCALAPPDATA%\ZapBoost`. Delete that folder if yo
 |---|---|
 | **Tổng quan** (Overview) | Shows RAM and CPU use, frees RAM, lists installed games and the background apps using the most memory |
 | **Hiệu năng** (Performance) | Records GPU, CPU, temperature and RAM while you play and says what is holding FPS back. GPU readings need an NVIDIA card |
-| **Mạng** (Network) | Measures ping and compares four DNS providers, changes DNS, and sets network priority and TCP options |
+| **Mạng** (Network) | Measures ping, compares four public DNS servers with your provider's own, can keep the fastest one in use, and sets network priority and TCP options |
 | **Đồ họa game** (Game graphics) | Applies three graphics levels to Riot games, raises a low FPS limit in Teamfight Tactics and assigns the dedicated GPU |
 | **Tối ưu hệ thống** (System) | Controls automatic boosting, junk cleanup, startup apps, power plans and seven optional Windows services |
 | **An toàn & hoàn tác** (Safety & undo) | Lists every active change and restores the original values |
@@ -79,7 +79,7 @@ You can turn boosting off for individual games outside Riot's.
 
 ## Privacy and safety
 
-ZapBoost collects no telemetry. Settings and history stay on your PC. It connects to the internet only to check GitHub for updates and to measure or change DNS.
+ZapBoost collects no telemetry. Settings and history stay on your PC. It connects to the internet only to check GitHub for updates and to measure ping and DNS servers. DNS tests look up a few popular names such as `google.com`.
 
 Riot Vanguard, Riot's games and core Windows processes are on a fixed list that ZapBoost never closes or modifies. ZapBoost is not affiliated with or endorsed by Riot Games.
 
@@ -135,7 +135,8 @@ src-tauri/
   src/detector.rs        Finds running games and background apps
   src/perf.rs            Records hardware load per play session
   src/graphics.rs        Graphics levels, FPS limit and GPU assignment
-  src/network.rs         Ping, DNS, network priority and TCP options
+  src/dns.rs             DNS measurement and automatic DNS choice
+  src/network.rs         Ping, DNS settings, network priority and TCP options
   src/cleaner.rs         Junk scan and cleanup
   src/services.rs        Allow-listed Windows services
   src/elevation.rs       Restart as administrator
@@ -150,8 +151,8 @@ src-tauri/
 2. Commit, then push a matching tag:
 
    ```powershell
-   git tag v0.6.1
-   git push origin main v0.6.1
+   git tag v0.7.0
+   git push origin main v0.7.0
    ```
 
 GitHub Actions tests, builds and signs the installer, then publishes the release. It needs the repository secret `TAURI_SIGNING_PRIVATE_KEY`, plus `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` if the key has a password. Never commit the key.

@@ -12,6 +12,7 @@ import {
   closeBackgroundApp,
   flushDnsCache,
   getAlwaysAdmin,
+  getAutoDns,
   getAutostart,
   getGraphicsOverview,
   getNetworkTweaksStatus,
@@ -28,6 +29,7 @@ import {
   scanJunkTargets,
   scanStartupApps,
   setAlwaysAdmin,
+  setAutoDns,
   setAutostart,
   setGameBoost,
   setSafeServiceRunning,
@@ -58,6 +60,7 @@ import { HISTORY_SLOTS } from './types';
 import type {
   ActionResult,
   AdminAction,
+  AutoDnsStatus,
   AutomationSettings,
   CleanupTarget,
   DnsPreset,
@@ -110,6 +113,8 @@ function performAdminAction(action: AdminAction): Promise<ActionResult> {
       return setSafeServiceRunning(action.id, action.running);
     case 'restore_all':
       return restoreAllSnapshots();
+    case 'auto_dns':
+      return setAutoDns(true);
   }
 }
 
@@ -139,6 +144,7 @@ export function App() {
   const [trimming, setTrimming] = useState(false);
   const [relaunching, setRelaunching] = useState(false);
   const [alwaysAdmin, setAlwaysAdminState] = useState(false);
+  const [autoDns, setAutoDnsStatus] = useState<AutoDnsStatus | null>(null);
   const [autostart, setAutostartState] = useState(false);
   const [benchmarking, setBenchmarking] = useState(false);
   const [junkReports, setJunkReports] = useState<JunkCategoryReport[]>([]);
@@ -184,18 +190,20 @@ export function App() {
   const refreshCore = useCallback(async () => {
     try {
       setLoading(true);
-      const [m, g, s, nt, svcs] = await Promise.all([
+      const [m, g, s, nt, svcs, dns] = await Promise.all([
         getSystemMetrics(),
         getGraphicsOverview(),
         getRollbackEntries(),
         getNetworkTweaksStatus(),
         listSafeServices(),
+        getAutoDns(),
       ]);
       recordMetrics(m);
       setGraphics(g);
       setSnapshots(s);
       setTweaksStatus(nt);
       setSafeServices(svcs);
+      setAutoDnsStatus(dns);
     } catch (err) {
       showToast('error', extractErrorMessage(err));
     } finally {
@@ -227,6 +235,17 @@ export function App() {
     }, 5000);
     return () => window.clearInterval(timer);
   }, [recordMetrics]);
+
+  // A scheduled check may have changed the DNS while another page was open.
+  useEffect(() => {
+    if (activeTab !== 'network') return;
+    void Promise.all([getAutoDns(), getNetworkTweaksStatus()])
+      .then(([dns, tweaks]) => {
+        setAutoDnsStatus(dns);
+        setTweaksStatus(tweaks);
+      })
+      .catch(() => {});
+  }, [activeTab]);
 
   /** Resolves to the failure message, or null when the action worked. */
   const runAction = useCallback(
@@ -412,7 +431,7 @@ export function App() {
       setBenchmarking(true);
       const results = await benchmarkDnsServers();
       setBenchmarks(results);
-      showToast('success', 'Đã hoàn thành đo Ping / Jitter DNS.');
+      showToast('success', 'Đã đo xong tốc độ DNS.');
     } catch (err) {
       showToast('error', extractErrorMessage(err));
     } finally {
@@ -638,6 +657,10 @@ export function App() {
                 onRunBenchmark={() => void handleBenchmark()}
                 onFlushDns={() => void runAction(flushDnsCache)}
                 onSwitchDns={(preset: DnsPreset) => runAdminAction({ kind: 'dns', preset })}
+                autoDns={autoDns}
+                onAutoDns={(enabled) =>
+                  enabled ? runAdminAction({ kind: 'auto_dns' }) : runAction(() => setAutoDns(false))
+                }
                 onToggleQos={(enabled) => runAdminAction({ kind: 'qos', enabled })}
                 onToggleLowLatency={(enabled) => runAdminAction({ kind: 'low_latency', enabled })}
               />

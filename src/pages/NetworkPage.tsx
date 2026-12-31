@@ -12,9 +12,14 @@ import {
   Switch,
   Table,
 } from '../components/ui';
-import { computePingStats, formatMs, getPingTier } from '../lib/format';
+import { computePingStats, formatMs, formatUnixTime, getPingTier } from '../lib/format';
 import { probeSinglePing } from '../lib/ipc';
-import type { DnsPreset, NetworkTweaksStatus, PingBenchmarkResult } from '../types';
+import type {
+  AutoDnsStatus,
+  DnsPreset,
+  NetworkTweaksStatus,
+  PingBenchmarkResult,
+} from '../types';
 
 interface NetworkPageProps {
   benchmarks: PingBenchmarkResult[];
@@ -25,6 +30,9 @@ interface NetworkPageProps {
   onFlushDns: () => void;
   /** Resolves to the failure message, or null when the DNS was changed. */
   onSwitchDns: (preset: DnsPreset) => Promise<string | null>;
+  autoDns: AutoDnsStatus | null;
+  /** Turning it on checks right away. Resolves to the failure message, or null. */
+  onAutoDns: (enabled: boolean) => Promise<string | null>;
   /** Both resolve to the failure message, or null when the change was made. */
   onToggleQos: (enabled: boolean) => Promise<string | null>;
   onToggleLowLatency: (enabled: boolean) => Promise<string | null>;
@@ -81,6 +89,8 @@ export function NetworkPage({
   onRunBenchmark,
   onFlushDns,
   onSwitchDns,
+  autoDns,
+  onAutoDns,
   onToggleQos,
   onToggleLowLatency,
 }: NetworkPageProps) {
@@ -98,6 +108,15 @@ export function NetworkPage({
     setApplyingTweak(tweak);
     setTweakFailure(await (tweak === 'qos' ? onToggleQos(enabled) : onToggleLowLatency(enabled)));
     setApplyingTweak(null);
+  };
+
+  const [togglingAutoDns, setTogglingAutoDns] = useState(false);
+
+  const toggleAutoDns = async (enabled: boolean) => {
+    setDnsFailure(null);
+    setTogglingAutoDns(true);
+    setDnsFailure(await onAutoDns(enabled));
+    setTogglingAutoDns(false);
   };
 
   const applyDns = async (preset: DnsPreset) => {
@@ -134,8 +153,8 @@ export function NetworkPage({
   const latest = liveSamples[liveSamples.length - 1] ?? null;
   const chartMax = Math.max(40, Math.ceil((stats.maxMs ?? 0) / 20) * 20);
 
-  const maxAvg = Math.max(60, ...benchmarks.map((b) => b.avgMs ?? 0));
-  const fastestId = benchmarks.find((b) => b.avgMs !== null)?.id;
+  const slowest = Math.max(60, ...benchmarks.map((b) => b.latencyMs ?? 0));
+  const fastestId = benchmarks.find((b) => b.latencyMs !== null)?.id;
   // The backend returns benchmarks fastest first; unmeasured choices keep their place after them.
   const rank = (id: DnsPreset) => {
     const i = benchmarks.findIndex((b) => b.id === id);
@@ -257,7 +276,7 @@ export function NetworkPage({
         title="Máy chủ DNS"
         note={
           isElevated
-            ? 'Chọn máy chủ nhanh nhất rồi bấm Áp dụng.'
+            ? 'Độ trễ là thời gian máy chủ trả lời một lần hỏi tên miền.'
             : 'Khi bấm Áp dụng, Windows sẽ hỏi quyền Admin. Chọn Yes, app mở lại và đổi DNS giúp bạn.'
         }
         actions={
@@ -274,6 +293,33 @@ export function NetworkPage({
             <Notice tone="bad">Chưa đổi được DNS. {dnsFailure}</Notice>
           </div>
         )}
+        <div className="mb-4 border-b border-line pb-4">
+          <SettingRow
+            title="Tự chọn DNS nhanh nhất"
+            note={
+              <>
+                Tự kiểm tra mỗi phút, kể cả khi đang chơi. Chỉ đổi khi có máy chủ nhanh hơn rõ rệt,
+                không làm ngắt trận và không đụng tới DNS bạn tự đặt.
+                {autoDns?.enabled && autoDns.message && (
+                  <span className="mt-1 block text-ink">
+                    {autoDns.message}
+                    {autoDns.lastCheckedUnix !== null && (
+                      <span className="text-mute"> ({formatUnixTime(autoDns.lastCheckedUnix)})</span>
+                    )}
+                  </span>
+                )}
+              </>
+            }
+          >
+            <TweakSwitch
+              label="Tự chọn DNS nhanh nhất"
+              checked={autoDns?.enabled ?? false}
+              busy={togglingAutoDns}
+              disabled={togglingAutoDns || applyingDns !== null}
+              onChange={(enabled) => void toggleAutoDns(enabled)}
+            />
+          </SettingRow>
+        </div>
         {tweaksStatus?.customDns && (
           <p className="mb-3">
             Đang dùng DNS bạn tự đặt: <span className="num">{tweaksStatus.customDns}</span>
@@ -282,7 +328,7 @@ export function NetworkPage({
         <Table head={['Máy chủ', 'Độ trễ', 'Jitter', 'Mất gói', '']}>
           {dnsRows.map((dns) => {
             const result = benchmarks.find((b) => b.id === dns.id);
-            const tier = getPingTier(result?.avgMs ?? null);
+            const tier = getPingTier(result?.latencyMs ?? null);
             const busy = applyingDns === dns.id;
             const active = !busy && tweaksStatus?.activeDns === dns.id;
             return (
@@ -298,17 +344,17 @@ export function NetworkPage({
                   {result ? (
                     <div className="flex items-center gap-3">
                       <span className={`num w-16 shrink-0 ${TIER_TEXT[tier]}`}>
-                        {formatMs(result.avgMs)}
+                        {formatMs(result.latencyMs)}
                       </span>
                       <span className="h-2 min-w-12 flex-1" aria-hidden="true">
                         <span
                           className={`block h-full rounded-full ${TIER_BAR[tier]}`}
-                          style={{ width: `${((result.avgMs ?? maxAvg) / maxAvg) * 100}%` }}
+                          style={{ width: `${((result.latencyMs ?? slowest) / slowest) * 100}%` }}
                         />
                       </span>
                     </div>
                   ) : (
-                    <span className="text-mute">{dns.id === 'dhcp' ? 'Không đo' : 'Chưa đo'}</span>
+                    <span className="text-mute">{benchmarks.length > 0 ? 'Không đo được' : 'Chưa đo'}</span>
                   )}
                 </td>
                 <td className="num whitespace-nowrap">
@@ -324,7 +370,7 @@ export function NetworkPage({
                     className="min-w-[128px]"
                     aria-pressed={active}
                     aria-busy={busy}
-                    disabled={applyingDns !== null}
+                    disabled={applyingDns !== null || togglingAutoDns}
                     onClick={() => void applyDns(dns.id)}
                     aria-label={`${busy ? 'Đang áp dụng' : active ? 'Đang dùng' : 'Áp dụng'} DNS ${dns.label}`}
                   >

@@ -115,10 +115,17 @@ export interface PingBenchmarkResult {
   id: DnsPreset;
   label: string;
   targetIp: string;
-  avgMs: number | null;
+  /** Median time to answer a lookup. */
+  latencyMs: number | null;
   jitterMs: number | null;
   packetLossPercent: number;
-  samplesMs: Array<number | null>;
+}
+
+export interface AutoDnsStatus {
+  enabled: boolean;
+  lastCheckedUnix: number | null;
+  /** What the last check found and did. */
+  message: string | null;
 }
 
 export interface GpuInfo {
@@ -243,7 +250,8 @@ export type AdminAction =
   | { kind: 'qos'; enabled: boolean }
   | { kind: 'low_latency'; enabled: boolean }
   | { kind: 'service'; id: SafeServiceId; running: boolean }
-  | { kind: 'restore_all' };
+  | { kind: 'restore_all' }
+  | { kind: 'auto_dns' };
 
 export type Bottleneck = 'ram' | 'heat' | 'fps_cap' | 'gpu_power' | 'gpu' | 'cpu' | 'none';
 

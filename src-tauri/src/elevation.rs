@@ -21,11 +21,22 @@ const EXIT_WAIT: Duration = Duration::from_secs(10);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AdminAction {
-    Dns { preset: DnsPreset },
-    Qos { enabled: bool },
-    LowLatency { enabled: bool },
-    Service { id: SafeServiceId, running: bool },
+    Dns {
+        preset: DnsPreset,
+    },
+    Qos {
+        enabled: bool,
+    },
+    LowLatency {
+        enabled: bool,
+    },
+    Service {
+        id: SafeServiceId,
+        running: bool,
+    },
     RestoreAll,
+    /// Turn automatic DNS selection on and run it once.
+    AutoDns,
 }
 
 /// The snake_case name serde gives a unit variant.
@@ -51,6 +62,7 @@ impl AdminAction {
                 format!("service:{}:{}", variant_name(id), switch(running))
             }
             Self::RestoreAll => "restore_all".into(),
+            Self::AutoDns => "auto_dns".into(),
         }
     }
 
@@ -70,6 +82,7 @@ impl AdminAction {
                 running: switch(on)?,
             }),
             ["restore_all"] => Some(Self::RestoreAll),
+            ["auto_dns"] => Some(Self::AutoDns),
             _ => None,
         }
     }
@@ -231,6 +244,7 @@ mod tests {
             AdminAction::Qos { enabled: true },
             AdminAction::LowLatency { enabled: false },
             AdminAction::RestoreAll,
+            AdminAction::AutoDns,
         ];
         for preset in [
             DnsPreset::Dhcp,

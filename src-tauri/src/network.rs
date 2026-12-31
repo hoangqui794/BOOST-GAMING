@@ -2,9 +2,7 @@ use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::error::{AppError, AppResult};
-use crate::models::{
-    ActionResult, DnsPreset, LivePingPoint, NetworkTweaksStatus, PingBenchmarkResult, PreviewChange,
-};
+use crate::models::{ActionResult, DnsPreset, LivePingPoint, NetworkTweaksStatus, PreviewChange};
 use crate::rollback::RollbackStore;
 use crate::security::{
     is_elevated, is_safe_adapter_name, is_valid_uuid, run_system_binary, SystemBinary,
@@ -26,82 +24,12 @@ const TCPIP_INTERFACES_PATH: &str =
 const NETWORK_CONNECTIONS_PATH: &str =
     r"SYSTEM\CurrentControlSet\Control\Network\{4D36E972-E325-11CE-BFC1-08002BE10318}";
 
-const PROBE_PRESETS: &[DnsPreset] = &[
+const PUBLIC_PRESETS: &[DnsPreset] = &[
     DnsPreset::Cloudflare,
     DnsPreset::Google,
     DnsPreset::Quad9,
     DnsPreset::OpenDns,
 ];
-
-/// Runs a pure-Rust TCP port-53 RTT/Jitter/Packet-Loss benchmark against allow-listed public DNS servers.
-/// Requires zero admin rights, zero shell execution, and zero unsafe code.
-pub fn benchmark_dns(samples_per_target: usize) -> Vec<PingBenchmarkResult> {
-    let rounds = samples_per_target.clamp(1, 5);
-    let mut results = Vec::new();
-
-    for preset in PROBE_PRESETS {
-        let Some((primary, _)) = preset.servers() else {
-            continue;
-        };
-        let addr_str = format!("{primary}:53");
-        let Ok(addr) = addr_str.parse::<SocketAddr>() else {
-            continue;
-        };
-
-        let mut samples = Vec::with_capacity(rounds);
-        let mut successes = Vec::new();
-        for _ in 0..rounds {
-            let start = Instant::now();
-            match TcpStream::connect_timeout(&addr, Duration::from_millis(1200)) {
-                Ok(stream) => {
-                    let ms = start.elapsed().as_secs_f64() * 1000.0;
-                    drop(stream);
-                    samples.push(Some(round2(ms)));
-                    successes.push(ms);
-                }
-                Err(_) => {
-                    samples.push(None);
-                }
-            }
-        }
-
-        let avg_ms = if successes.is_empty() {
-            None
-        } else {
-            Some(round2(
-                successes.iter().sum::<f64>() / successes.len() as f64,
-            ))
-        };
-
-        let jitter_ms = if successes.len() < 2 {
-            (!successes.is_empty()).then_some(0.0)
-        } else {
-            let diffs: f64 = successes.windows(2).map(|w| (w[1] - w[0]).abs()).sum();
-            Some(round2(diffs / (successes.len() - 1) as f64))
-        };
-
-        let loss = ((rounds - successes.len()) as f64 / rounds as f64) * 100.0;
-
-        results.push(PingBenchmarkResult {
-            id: *preset,
-            label: preset.label().to_string(),
-            target_ip: primary.to_string(),
-            avg_ms,
-            jitter_ms,
-            packet_loss_percent: round2(loss),
-            samples_ms: samples,
-        });
-    }
-
-    results.sort_by(|a, b| match (a.avg_ms, b.avg_ms) {
-        (Some(x), Some(y)) => x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal),
-        (Some(_), None) => std::cmp::Ordering::Less,
-        (None, Some(_)) => std::cmp::Ordering::Greater,
-        (None, None) => std::cmp::Ordering::Equal,
-    });
-
-    results
-}
 
 fn round2(val: f64) -> f64 {
     (val * 100.0).round() / 100.0
@@ -166,7 +94,7 @@ fn classify_dns(servers: &[String]) -> Option<DnsPreset> {
     let Some((first, rest)) = servers.split_first() else {
         return Some(DnsPreset::Dhcp);
     };
-    PROBE_PRESETS.iter().copied().find(|preset| {
+    PUBLIC_PRESETS.iter().copied().find(|preset| {
         preset.servers().is_some_and(|(primary, secondary)| {
             first == primary && rest.iter().all(|server| server == secondary)
         })
@@ -190,10 +118,9 @@ fn default_route_ipv4() -> Option<String> {
     Some(socket.local_addr().ok()?.ip().to_string())
 }
 
-/// Reads manually set DNS servers of the adapter in use; empty when DHCP supplies them,
-/// `None` when offline or the adapter cannot be identified.
+/// Registry settings of the adapter that carries Internet traffic; `None` when offline.
 #[cfg(windows)]
-fn read_static_dns() -> Option<Vec<String>> {
+fn active_adapter_key() -> Option<RegKey> {
     let local_ip = default_route_ipv4()?;
     let root = RegKey::predef(HKEY_LOCAL_MACHINE)
         .open_subkey_with_flags(TCPIP_INTERFACES_PATH, KEY_READ)
@@ -209,8 +136,45 @@ fn read_static_dns() -> Option<Vec<String>> {
                 || key
                     .get_value::<Vec<String>, _>("IPAddress")
                     .is_ok_and(|ips| ips.iter().any(|ip| ip.trim() == local_ip))
-        })?;
+        });
+    adapter
+}
 
+/// The first DNS server handed out by the network, usually the provider's or the router.
+#[cfg(windows)]
+pub fn provider_dns_server() -> Option<std::net::Ipv4Addr> {
+    let raw: String = active_adapter_key()?.get_value("DhcpNameServer").ok()?;
+    valid_ipv4_list(&raw).first()?.parse().ok()
+}
+
+#[cfg(not(windows))]
+pub fn provider_dns_server() -> Option<std::net::Ipv4Addr> {
+    None
+}
+
+/// Changes when the PC moves to another network; `None` when offline.
+#[cfg(windows)]
+pub fn network_fingerprint() -> Option<String> {
+    let key = active_adapter_key()?;
+    let text = |name: &str| key.get_value::<String, _>(name).unwrap_or_default();
+    Some(format!(
+        "{}|{}|{}",
+        default_route_ipv4()?,
+        text("DhcpServer"),
+        text("DhcpNameServer")
+    ))
+}
+
+#[cfg(not(windows))]
+pub fn network_fingerprint() -> Option<String> {
+    None
+}
+
+/// Reads manually set DNS servers of the adapter in use; empty when DHCP supplies them,
+/// `None` when offline or the adapter cannot be identified.
+#[cfg(windows)]
+fn read_static_dns() -> Option<Vec<String>> {
+    let adapter = active_adapter_key()?;
     // Windows 11 Settings may store servers per network profile instead of per adapter.
     let mut servers = Vec::new();
     for value in ["NameServer", "ProfileNameServer"] {

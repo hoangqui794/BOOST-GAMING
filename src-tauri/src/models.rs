@@ -324,10 +324,19 @@ pub struct PingBenchmarkResult {
     pub id: DnsPreset,
     pub label: String,
     pub target_ip: String,
-    pub avg_ms: Option<f64>,
+    /// Median time to answer a lookup.
+    pub latency_ms: Option<f64>,
     pub jitter_ms: Option<f64>,
     pub packet_loss_percent: f64,
-    pub samples_ms: Vec<Option<f64>>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoDnsStatus {
+    pub enabled: bool,
+    pub last_checked_unix: Option<i64>,
+    /// What the last check found and did, in the player's language.
+    pub message: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
