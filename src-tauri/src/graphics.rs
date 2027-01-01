@@ -350,46 +350,89 @@ pub fn get_graphics_overview() -> GraphicsOverview {
     }
 }
 
-/// Returns strictly allow-listed, standard menu-exposed graphics key/value pairs for each preset.
-/// Never touches hidden engine flags, textures, fog, or anti-cheat files.
-pub fn preset_ini_updates(
+/// Returns strictly allow-listed, standard menu-exposed graphics key/value pairs grouped by INI
+/// section for each preset. Never touches hidden engine flags, textures, fog, or anti-cheat files.
+pub fn preset_ini_sections(
     game: GameId,
     preset: GraphicsPreset,
-) -> (&'static str, BTreeMap<&'static str, &'static str>) {
+) -> Vec<(&'static str, BTreeMap<&'static str, &'static str>)> {
     let mut map = BTreeMap::new();
     match game {
         GameId::LeagueOfLegends => {
             match preset {
+                GraphicsPreset::UltraLow => {
+                    map.insert("ShadowQuality", "0");
+                    map.insert("ShadowsEnabled", "0");
+                    map.insert("EffectsQuality", "0");
+                    map.insert("EnvironmentQuality", "0");
+                    map.insert("CharacterQuality", "0");
+                    map.insert("CharacterInking", "0");
+                    map.insert("EnableFXAA", "0");
+                    map.insert("WaitForVerticalSync", "0");
+                    map.insert("EnableGrassSwaying", "0");
+                }
                 GraphicsPreset::CompetitiveFps => {
                     map.insert("ShadowQuality", "0");
+                    map.insert("ShadowsEnabled", "0");
                     map.insert("EffectsQuality", "1");
                     map.insert("EnvironmentQuality", "1");
                     map.insert("CharacterQuality", "2");
+                    map.insert("CharacterInking", "0");
+                    map.insert("EnableFXAA", "0");
                     map.insert("WaitForVerticalSync", "0");
                     map.insert("EnableGrassSwaying", "0");
                 }
                 GraphicsPreset::Balanced => {
                     map.insert("ShadowQuality", "1");
+                    map.insert("ShadowsEnabled", "1");
                     map.insert("EffectsQuality", "2");
                     map.insert("EnvironmentQuality", "2");
                     map.insert("CharacterQuality", "3");
+                    map.insert("CharacterInking", "0");
+                    map.insert("EnableFXAA", "0");
                     map.insert("WaitForVerticalSync", "0");
                     map.insert("EnableGrassSwaying", "0");
                 }
                 GraphicsPreset::Quality => {
                     map.insert("ShadowQuality", "3");
+                    map.insert("ShadowsEnabled", "1");
                     map.insert("EffectsQuality", "3");
                     map.insert("EnvironmentQuality", "3");
                     map.insert("CharacterQuality", "4");
+                    map.insert("CharacterInking", "1");
+                    map.insert("EnableFXAA", "1");
                     map.insert("WaitForVerticalSync", "0");
                     map.insert("EnableGrassSwaying", "1");
                 }
             }
-            ("Performance", map)
+            let mut general = BTreeMap::new();
+            general.insert(
+                "HideEyeCandy",
+                if preset == GraphicsPreset::UltraLow {
+                    "1"
+                } else {
+                    "0"
+                },
+            );
+            vec![("Performance", map), ("General", general)]
         }
         GameId::TeamfightTactics => {
             match preset {
+                GraphicsPreset::UltraLow => {
+                    map.insert("sg.ResolutionQuality", "75.000000");
+                    map.insert("sg.ViewDistanceQuality", "0");
+                    map.insert("sg.AntiAliasingQuality", "0");
+                    map.insert("sg.ShadowQuality", "0");
+                    map.insert("sg.GlobalIlluminationQuality", "0");
+                    map.insert("sg.ReflectionQuality", "0");
+                    map.insert("sg.PostProcessQuality", "0");
+                    map.insert("sg.TextureQuality", "0");
+                    map.insert("sg.EffectsQuality", "0");
+                    map.insert("sg.FoliageQuality", "0");
+                    map.insert("sg.ShadingQuality", "0");
+                }
                 GraphicsPreset::CompetitiveFps => {
+                    map.insert("sg.ResolutionQuality", "100.000000");
                     map.insert("sg.ViewDistanceQuality", "0");
                     map.insert("sg.AntiAliasingQuality", "0");
                     map.insert("sg.ShadowQuality", "0");
@@ -402,6 +445,7 @@ pub fn preset_ini_updates(
                     map.insert("sg.ShadingQuality", "0");
                 }
                 GraphicsPreset::Balanced => {
+                    map.insert("sg.ResolutionQuality", "100.000000");
                     map.insert("sg.ViewDistanceQuality", "1");
                     map.insert("sg.AntiAliasingQuality", "1");
                     map.insert("sg.ShadowQuality", "1");
@@ -414,6 +458,7 @@ pub fn preset_ini_updates(
                     map.insert("sg.ShadingQuality", "1");
                 }
                 GraphicsPreset::Quality => {
+                    map.insert("sg.ResolutionQuality", "100.000000");
                     map.insert("sg.ViewDistanceQuality", "3");
                     map.insert("sg.AntiAliasingQuality", "2");
                     map.insert("sg.ShadowQuality", "2");
@@ -426,11 +471,28 @@ pub fn preset_ini_updates(
                     map.insert("sg.ShadingQuality", "2");
                 }
             }
-            ("ScalabilityGroups", map)
+            let mut tft_settings = BTreeMap::new();
+            tft_settings.insert("bUseVSync", "False");
+            vec![
+                ("ScalabilityGroups", map),
+                ("/Script/TFTSettings.TFTUserSettings", tft_settings),
+            ]
         }
         GameId::Valorant => {
             match preset {
+                GraphicsPreset::UltraLow => {
+                    map.insert("sg.ResolutionQuality", "75.000000");
+                    map.insert("sg.ViewDistanceQuality", "0");
+                    map.insert("sg.AntiAliasingQuality", "0");
+                    map.insert("sg.ShadowQuality", "0");
+                    map.insert("sg.PostProcessQuality", "0");
+                    map.insert("sg.TextureQuality", "0");
+                    map.insert("sg.EffectsQuality", "0");
+                    map.insert("sg.FoliageQuality", "0");
+                    map.insert("sg.ShadingQuality", "0");
+                }
                 GraphicsPreset::CompetitiveFps => {
+                    map.insert("sg.ResolutionQuality", "100.000000");
                     map.insert("sg.ViewDistanceQuality", "0");
                     map.insert("sg.AntiAliasingQuality", "0");
                     map.insert("sg.ShadowQuality", "0");
@@ -441,6 +503,7 @@ pub fn preset_ini_updates(
                     map.insert("sg.ShadingQuality", "0");
                 }
                 GraphicsPreset::Balanced => {
+                    map.insert("sg.ResolutionQuality", "100.000000");
                     map.insert("sg.ViewDistanceQuality", "1");
                     map.insert("sg.AntiAliasingQuality", "1");
                     map.insert("sg.ShadowQuality", "1");
@@ -451,6 +514,7 @@ pub fn preset_ini_updates(
                     map.insert("sg.ShadingQuality", "1");
                 }
                 GraphicsPreset::Quality => {
+                    map.insert("sg.ResolutionQuality", "100.000000");
                     map.insert("sg.ViewDistanceQuality", "3");
                     map.insert("sg.AntiAliasingQuality", "2");
                     map.insert("sg.ShadowQuality", "2");
@@ -461,9 +525,39 @@ pub fn preset_ini_updates(
                     map.insert("sg.ShadingQuality", "2");
                 }
             }
-            ("ScalabilityGroups", map)
+            let mut val_settings = BTreeMap::new();
+            val_settings.insert("bUseVSync", "False");
+            vec![
+                ("ScalabilityGroups", map),
+                ("/Script/ShooterGame.ShooterGameUserSettings", val_settings),
+            ]
         }
     }
+}
+
+fn flush_missing_keys(
+    out_lines: &mut Vec<String>,
+    applied_keys: &BTreeMap<&str, bool>,
+    updates: &BTreeMap<&'static str, &'static str>,
+) {
+    if !applied_keys.values().any(|done| !*done) {
+        return;
+    }
+    let mut trailing_blanks = Vec::new();
+    while out_lines.last().is_some_and(|line| line.trim().is_empty()) {
+        if let Some(blank) = out_lines.pop() {
+            trailing_blanks.push(blank);
+        }
+    }
+    for (k, done) in applied_keys {
+        if !*done {
+            if let Some(val) = updates.get(*k) {
+                out_lines.push(format!("{k}={val}"));
+            }
+        }
+    }
+    trailing_blanks.reverse();
+    out_lines.extend(trailing_blanks);
 }
 
 /// Patches only allow-listed keys inside a specific INI section while preserving all other lines.
@@ -483,13 +577,7 @@ pub fn patch_ini_section(
         if trimmed.starts_with('[') && trimmed.ends_with(']') {
             if in_section {
                 // Append any allow-listed keys that didn't already exist in the section.
-                for (k, done) in &applied_keys {
-                    if !*done {
-                        if let Some(val) = updates.get(*k) {
-                            out_lines.push(format!("{k}={val}"));
-                        }
-                    }
-                }
+                flush_missing_keys(&mut out_lines, &applied_keys, updates);
             }
             in_section = trimmed.eq_ignore_ascii_case(&target_header);
             if in_section {
@@ -513,13 +601,7 @@ pub fn patch_ini_section(
     }
 
     if in_section {
-        for (k, done) in &applied_keys {
-            if !*done {
-                if let Some(val) = updates.get(*k) {
-                    out_lines.push(format!("{k}={val}"));
-                }
-            }
-        }
+        flush_missing_keys(&mut out_lines, &applied_keys, updates);
     } else if !section_found {
         if !out_lines.is_empty() && !out_lines.last().is_some_and(|l| l.is_empty()) {
             out_lines.push(String::new());
@@ -535,6 +617,28 @@ pub fn patch_ini_section(
     result
 }
 
+/// Patches allow-listed keys across multiple INI sections while preserving all other lines.
+pub fn patch_ini_sections(
+    original: &str,
+    sections: &[(&'static str, BTreeMap<&'static str, &'static str>)],
+) -> String {
+    sections
+        .iter()
+        .fold(original.to_string(), |acc, (section, updates)| {
+            patch_ini_section(&acc, section, updates)
+        })
+}
+
+fn ini_values_match(actual: &str, expected: &str) -> bool {
+    if actual.eq_ignore_ascii_case(expected) {
+        return true;
+    }
+    match (actual.parse::<f32>(), expected.parse::<f32>()) {
+        (Ok(a), Ok(b)) => (a - b).abs() < 0.01,
+        _ => false,
+    }
+}
+
 /// Every graphics config file ZapBoost would patch for `game`.
 fn config_paths(game: GameId) -> Vec<PathBuf> {
     match game {
@@ -544,31 +648,36 @@ fn config_paths(game: GameId) -> Vec<PathBuf> {
     }
 }
 
-/// Returns the preset whose every key currently has the preset's value in `content`.
+/// Returns the preset whose every key across every target section currently matches in `content`.
 pub fn detect_preset(game: GameId, content: &str) -> Option<GraphicsPreset> {
     [
+        GraphicsPreset::UltraLow,
         GraphicsPreset::CompetitiveFps,
         GraphicsPreset::Balanced,
         GraphicsPreset::Quality,
     ]
     .into_iter()
     .find(|preset| {
-        let (section, expected) = preset_ini_updates(game, *preset);
-        let header = format!("[{section}]");
-        let mut in_section = false;
-        let mut current: BTreeMap<&str, &str> = BTreeMap::new();
-        for line in content.lines().map(str::trim) {
-            if line.starts_with('[') && line.ends_with(']') {
-                in_section = line.eq_ignore_ascii_case(&header);
-            } else if in_section {
-                if let Some((key, value)) = line.split_once('=') {
-                    current.insert(key.trim(), value.trim());
+        let sections = preset_ini_sections(game, *preset);
+        sections.iter().all(|(section, expected)| {
+            let header = format!("[{section}]");
+            let mut in_section = false;
+            let mut current: BTreeMap<&str, &str> = BTreeMap::new();
+            for line in content.lines().map(str::trim) {
+                if line.starts_with('[') && line.ends_with(']') {
+                    in_section = line.eq_ignore_ascii_case(&header);
+                } else if in_section {
+                    if let Some((key, value)) = line.split_once('=') {
+                        current.insert(key.trim(), value.trim());
+                    }
                 }
             }
-        }
-        expected
-            .iter()
-            .all(|(key, value)| current.get(key) == Some(value))
+            expected.iter().all(|(key, value)| {
+                current
+                    .get(key)
+                    .is_some_and(|actual| ini_values_match(actual, value))
+            })
+        })
     })
 }
 
@@ -727,13 +836,17 @@ pub fn apply_graphics_preset(
     preset: GraphicsPreset,
     store: &RollbackStore,
 ) -> AppResult<ActionResult> {
-    let (section, updates) = preset_ini_updates(game, preset);
-    // A 60 FPS limit would defeat the point of the highest-FPS preset.
-    let frame_cap = (game == GameId::TeamfightTactics && preset == GraphicsPreset::CompetitiveFps)
-        .then(|| raised_frame_cap(read_tft_frame_cap()))
-        .flatten();
+    let sections = preset_ini_sections(game, preset);
+    // A 60 FPS limit would defeat the point of the low/highest-FPS presets.
+    let frame_cap = (game == GameId::TeamfightTactics
+        && matches!(
+            preset,
+            GraphicsPreset::UltraLow | GraphicsPreset::CompetitiveFps
+        ))
+    .then(|| raised_frame_cap(read_tft_frame_cap()))
+    .flatten();
     let last_backup_id = patch_game_configs(game, store, &format!("{preset:?}"), |original| {
-        let patched = patch_ini_section(original, section, &updates);
+        let patched = patch_ini_sections(original, &sections);
         match frame_cap {
             Some(target) => raise_frame_caps(&patched, target),
             None => patched,
@@ -745,6 +858,7 @@ pub fn apply_graphics_preset(
         message: format!(
             "Đã áp dụng mức \"{}\" cho {} (đã sao lưu file gốc).",
             match preset {
+                GraphicsPreset::UltraLow => "Siêu nhẹ (Máy yếu)",
                 GraphicsPreset::CompetitiveFps => "FPS cao nhất",
                 GraphicsPreset::Balanced => "Cân bằng",
                 GraphicsPreset::Quality => "Hình đẹp",
@@ -812,14 +926,33 @@ mod tests {
     #[test]
     fn patches_only_allowlisted_ini_keys_and_preserves_others() {
         let sample = "[General]\r\nLanguage=vi_VN\r\n\r\n[Performance]\r\nShadowQuality=3\r\nCustomUserKey=42\r\n";
-        let (section, updates) =
-            preset_ini_updates(GameId::LeagueOfLegends, GraphicsPreset::CompetitiveFps);
-        let patched = patch_ini_section(sample, section, &updates);
+        let sections =
+            preset_ini_sections(GameId::LeagueOfLegends, GraphicsPreset::CompetitiveFps);
+        let patched = patch_ini_sections(sample, &sections);
         assert!(patched.contains("Language=vi_VN"));
         assert!(patched.contains("CustomUserKey=42"));
         assert!(patched.contains("ShadowQuality=0"));
         assert!(patched.contains("WaitForVerticalSync=0"));
         assert!(patched.contains("EffectsQuality=1"));
+    }
+
+    #[test]
+    fn applies_ultra_low_settings_for_lol() {
+        let sample = "[General]\r\nLanguage=vi_VN\r\n\r\n[Performance]\r\nShadowQuality=2\r\nEffectsQuality=2\r\nEnvironmentQuality=2\r\nCharacterQuality=2\r\n";
+        let sections = preset_ini_sections(GameId::LeagueOfLegends, GraphicsPreset::UltraLow);
+        let patched = patch_ini_sections(sample, &sections);
+        assert!(patched.contains("[General]\r\nLanguage=vi_VN\r\nHideEyeCandy=1\r\n\r\n[Performance]"));
+        let (_, perf_section) = patched.split_once("[Performance]").unwrap();
+        assert!(!perf_section.contains("HideEyeCandy"));
+        assert!(perf_section.contains("ShadowQuality=0"));
+        assert!(perf_section.contains("ShadowsEnabled=0"));
+        assert!(perf_section.contains("EffectsQuality=0"));
+        assert!(perf_section.contains("EnvironmentQuality=0"));
+        assert!(perf_section.contains("CharacterQuality=0"));
+        assert!(perf_section.contains("CharacterInking=0"));
+        assert!(perf_section.contains("EnableFXAA=0"));
+        assert!(perf_section.contains("WaitForVerticalSync=0"));
+        assert!(perf_section.contains("EnableGrassSwaying=0"));
     }
 
     #[test]
@@ -840,16 +973,35 @@ mod tests {
         ] {
             assert_eq!(detect_preset(game, sample), None);
             for preset in [
+                GraphicsPreset::UltraLow,
                 GraphicsPreset::CompetitiveFps,
                 GraphicsPreset::Balanced,
                 GraphicsPreset::Quality,
             ] {
-                let (section, updates) = preset_ini_updates(game, preset);
-                let patched = patch_ini_section(sample, section, &updates);
+                let sections = preset_ini_sections(game, preset);
+                let patched = patch_ini_sections(sample, &sections);
                 assert_eq!(detect_preset(game, &patched), Some(preset));
                 let edited = patched.replace("ShadowQuality=", "ShadowQuality=7");
                 assert_eq!(detect_preset(game, &edited), None);
             }
+        }
+    }
+
+    #[test]
+    fn detects_ultra_low_with_short_float_and_distinguishes_from_competitive() {
+        for game in [GameId::Valorant, GameId::TeamfightTactics] {
+            let ultra_sections = preset_ini_sections(game, GraphicsPreset::UltraLow);
+            let ultra_patched = patch_ini_sections("", &ultra_sections);
+            let shortened = ultra_patched.replace("75.000000", "75").replace("False", "false");
+            assert_eq!(detect_preset(game, &shortened), Some(GraphicsPreset::UltraLow));
+
+            let comp_sections = preset_ini_sections(game, GraphicsPreset::CompetitiveFps);
+            let comp_patched = patch_ini_sections("", &comp_sections);
+            assert_eq!(
+                detect_preset(game, &comp_patched),
+                Some(GraphicsPreset::CompetitiveFps)
+            );
+            assert_ne!(detect_preset(game, &ultra_patched), detect_preset(game, &comp_patched));
         }
     }
 
@@ -882,13 +1034,22 @@ mod tests {
     #[test]
     fn patches_standalone_tft_scalability_without_touching_tft_settings() {
         let sample = "[/Script/TFTSettings.TFTUserSettings]\r\nFrameRateLimit=60.000000\r\n\r\n[ScalabilityGroups]\r\nsg.ShadowQuality=2\r\nsg.EffectsQuality=2\r\n";
-        let (section, updates) =
-            preset_ini_updates(GameId::TeamfightTactics, GraphicsPreset::CompetitiveFps);
-        let patched = patch_ini_section(sample, section, &updates);
+        let sections =
+            preset_ini_sections(GameId::TeamfightTactics, GraphicsPreset::CompetitiveFps);
+        let patched = patch_ini_sections(sample, &sections);
         assert!(patched.contains("FrameRateLimit=60.000000"));
         assert!(patched.contains("sg.ShadowQuality=0"));
         assert!(patched.contains("sg.EffectsQuality=0"));
         assert!(patched.contains("sg.GlobalIlluminationQuality=0"));
         assert!(patched.contains("sg.TextureQuality=1"));
+        assert!(patched.contains("bUseVSync=False"));
+
+        let ultra_sections =
+            preset_ini_sections(GameId::TeamfightTactics, GraphicsPreset::UltraLow);
+        let ultra_patched = patch_ini_sections(sample, &ultra_sections);
+        assert!(ultra_patched.contains("FrameRateLimit=60.000000"));
+        assert!(ultra_patched.contains("sg.ResolutionQuality=75.000000"));
+        assert!(ultra_patched.contains("sg.TextureQuality=0"));
+        assert!(ultra_patched.contains("bUseVSync=False"));
     }
 }

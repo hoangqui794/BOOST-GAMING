@@ -27,6 +27,11 @@ interface GraphicsPageProps {
 
 const PRESET_LABELS: Array<{ id: GraphicsPreset; label: string; desc: string }> = [
   {
+    id: 'ultra_low',
+    label: 'Siêu nhẹ (Máy yếu)',
+    desc: 'Hạ toàn bộ đồ họa về mức thấp nhất cho máy yếu',
+  },
+  {
     id: 'competitive_fps',
     label: 'FPS cao nhất',
     desc: 'Tắt bóng & hiệu ứng thừa, tối đa FPS ổn định',

@@ -1,7 +1,7 @@
 export type GameId = 'valorant' | 'league_of_legends' | 'teamfight_tactics';
 export type DnsPreset = 'dhcp' | 'cloudflare' | 'google' | 'quad9' | 'open_dns';
 export type PowerPlanMode = 'balanced' | 'high_performance' | 'power_saver';
-export type GraphicsPreset = 'competitive_fps' | 'balanced' | 'quality';
+export type GraphicsPreset = 'ultra_low' | 'competitive_fps' | 'balanced' | 'quality';
 
 export interface DetectedGame {
   /** Null for games outside Riot's. */
