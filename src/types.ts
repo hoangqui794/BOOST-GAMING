@@ -82,6 +82,10 @@ export interface AutomationStatus {
 
 export interface NetworkTweaksStatus {
   qosEnabled: boolean;
+  /** The rules exist, but Windows would apply them only on a company network. */
+  qosPartial: boolean;
+  /** Switched on since Windows last started, so it is not in effect yet. */
+  qosNeedsRestart: boolean;
   throttlingDisabled: boolean;
   tcpNodelayInterfaces: number;
   /** Read from the adapter in use; null when offline or when customDns is set. */
@@ -253,7 +257,15 @@ export type AdminAction =
   | { kind: 'restore_all' }
   | { kind: 'auto_dns' };
 
-export type Bottleneck = 'ram' | 'heat' | 'fps_cap' | 'gpu_power' | 'gpu' | 'cpu' | 'none';
+export type Bottleneck =
+  | 'ram'
+  | 'heat'
+  | 'fps_cap'
+  | 'gpu_power'
+  | 'gpu'
+  | 'cpu'
+  | 'cpu_thread'
+  | 'none';
 
 export interface GpuSample {
   usagePercent: number | null;
@@ -265,13 +277,15 @@ export interface GpuSample {
   heatLimited: boolean;
 }
 
-/** One play session. GPU fields are null when no NVIDIA sensor was available. */
+/** One play session. GPU fields are null without a reading; heat and power come from NVIDIA only. */
 export interface PerfSession {
   id: number;
   game: string;
   startedAtUnix: number;
   durationSecs: number;
   cpuAvg: number;
+  /** The game's busiest thread, in percent of one CPU core. */
+  cpuThreadAvg: number | null;
   ramFreeMinMb: number;
   gpuAvg: number | null;
   gpuTempMax: number | null;
@@ -302,6 +316,7 @@ export interface PerfReport {
   live: PerfSession | null;
   liveGpu: GpuSample | null;
   liveCpuPercent: number | null;
+  liveCpuThreadPercent: number | null;
   liveRamFreeMb: number | null;
   liveFps: number | null;
   fps: FpsStatus;

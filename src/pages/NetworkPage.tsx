@@ -166,6 +166,8 @@ export function NetworkPage({
   const throttlingDisabled = tweaksStatus?.throttlingDisabled ?? false;
   const tcpAdapterSet = (tweaksStatus?.tcpNodelayInterfaces ?? 0) > 0;
   const tcpPartial = throttlingDisabled !== tcpAdapterSet;
+  const qosPartial = tweaksStatus?.qosPartial ?? false;
+  const qosNeedsRestart = tweaksStatus?.qosNeedsRestart ?? false;
 
   const readouts = [
     { label: 'Thấp nhất', value: formatMs(stats.minMs) },
@@ -400,12 +402,28 @@ export function NetworkPage({
         )}
         <SettingRow
           title="Ưu tiên gói tin game (QoS DSCP 46)"
-          badge={!isElevated && <Badge tone="warn">Cần Admin</Badge>}
+          badge={
+            <>
+              {!isElevated && <Badge tone="warn">Cần Admin</Badge>}
+              {qosPartial && <Badge tone="warn">Mới bật một phần</Badge>}
+              {qosNeedsRestart && <Badge tone="warn">Chờ khởi động lại</Badge>}
+            </>
+          }
           note={
             <>
               Xếp <Code>VALORANT-Win64-Shipping.exe</Code>,{' '}
               <Code>TFTClient-Win64-Shipping.exe</Code> và <Code>League of Legends.exe</Code> lên
               đầu hàng đợi mạng của Windows.
+              {qosPartial && (
+                <span className="mt-1 block text-warn">
+                  Windows đang chỉ áp dụng cho mạng công ty. Gạt công tắc để bật cho mạng ở nhà.
+                </span>
+              )}
+              {qosNeedsRestart && (
+                <span className="mt-1 block text-warn">
+                  Windows đọc thiết lập này lúc khởi động. Khởi động lại máy để có hiệu lực.
+                </span>
+              )}
             </>
           }
         >

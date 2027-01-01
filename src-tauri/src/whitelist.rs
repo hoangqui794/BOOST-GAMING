@@ -1,6 +1,7 @@
 /// Compile-time immutable blacklist of processes that ZapBoost MUST NEVER
 /// suspend, lower priority of, terminate, or modify in any way.
-/// Protects Riot Vanguard, Riot games, and core Windows OS stability.
+/// Protects anti-cheat software, Riot games, and core Windows OS stability.
+/// A trailing `*` covers every name that starts this way.
 pub const PROTECTED_PROCESSES: &[&str] = &[
     // Riot Vanguard & Riot Games (NEVER touch)
     "vgc.exe",
@@ -19,6 +20,20 @@ pub const PROTECTED_PROCESSES: &[&str] = &[
     "leagueclientux.exe",
     "leagueclientuxrender.exe",
     "leaguecrashhandler.exe",
+    // Anti-cheat of other games (NEVER touch). Some install a copy per game, such as
+    // BEService_pubg.exe.
+    "easyanticheat*",
+    "beservice*",
+    "eaanticheat*",
+    "sguard64.exe",
+    "sguardsvc64.exe",
+    "faceitservice.exe",
+    "faceitclient.exe",
+    "gamemon.des",
+    "gamemon64.des",
+    "blackcipher*",
+    "pnkbstra.exe",
+    "pnkbstrb.exe",
     // Critical Windows OS processes
     "system",
     "system idle process",
@@ -52,9 +67,10 @@ pub const PROTECTED_PROCESSES: &[&str] = &[
     "applicationframehost.exe",
     "lockapp.exe",
     "taskmgr.exe",
-    // Self
+    // Self. WebView2 draws ZapBoost's own window, and other apps run it under the same name.
     "zapboost.exe",
     "riotboost.exe",
+    "msedgewebview2.exe",
 ];
 
 /// Apps commonly known to run GPU hardware acceleration / heavy overlays while gaming.
@@ -78,7 +94,12 @@ pub const GPU_ACCEL_HINT_APPS: &[&str] = &[
 /// Returns `true` when a process name matches the immutable protected list (case-insensitive).
 pub fn is_protected_process(process_name: &str) -> bool {
     let lower = process_name.trim().to_ascii_lowercase();
-    PROTECTED_PROCESSES.iter().any(|entry| *entry == lower)
+    PROTECTED_PROCESSES
+        .iter()
+        .any(|entry| match entry.strip_suffix('*') {
+            Some(start) => lower.starts_with(start),
+            None => *entry == lower,
+        })
 }
 
 /// Returns `true` if a process is likely consuming GPU acceleration / background bandwidth.
@@ -103,6 +124,24 @@ mod tests {
         assert!(is_protected_process("RiotClientServices.exe"));
         assert!(is_protected_process("csrss.exe"));
         assert!(is_protected_process("lsass.exe"));
+    }
+
+    #[test]
+    fn protects_other_anti_cheats_and_its_own_window() {
+        for name in [
+            "EasyAntiCheat.exe",
+            "EasyAntiCheat_EOS.exe",
+            "BEService.exe",
+            "BEService_pubg.exe",
+            "EAAntiCheat.GameService.exe",
+            "SGuard64.exe",
+            "BlackCipher64.aes",
+            "msedgewebview2.exe",
+        ] {
+            assert!(is_protected_process(name), "{name}");
+        }
+        assert!(!is_protected_process("msedge.exe"));
+        assert!(!is_protected_process("faceit.exe"));
     }
 
     #[test]

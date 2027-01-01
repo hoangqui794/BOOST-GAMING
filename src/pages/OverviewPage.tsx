@@ -417,7 +417,7 @@ export function OverviewPage({
 
       <Section
         title="App nền ngốn RAM"
-        note="App có nhiều tiến trình như Chrome hay Zalo được cộng dồn thành một dòng. Tiến trình Vanguard không bao giờ nằm trong danh sách này."
+        note="App có nhiều tiến trình như Chrome hay Zalo được cộng dồn thành một dòng. Anti-cheat và tiến trình hệ thống không bao giờ nằm trong danh sách này."
       >
         {!metrics && loading ? (
           <div className="h-32 animate-pulse rounded-md bg-raised" />

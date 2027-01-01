@@ -115,6 +115,8 @@ const DEMO_DNS: PingBenchmarkResult[] = [
 
 const DEMO_TWEAKS: NetworkTweaksStatus = {
   qosEnabled: false,
+  qosPartial: false,
+  qosNeedsRestart: false,
   throttlingDisabled: true,
   tcpNodelayInterfaces: 0,
   activeDns: null,
@@ -170,8 +172,8 @@ const DEMO_PREVIEW: PreviewChange[] = [
   },
   {
     category: 'QoS',
-    target: 'HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\QoS',
-    action: 'Ưu tiên gói tin DSCP 46 cho VALORANT-Win64-Shipping.exe, TFTClient-Win64-Shipping.exe & League of Legends.exe',
+    target: 'HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\QoS & Tcpip\\QoS "Do not use NLA" = 1',
+    action: 'Ưu tiên gói tin DSCP 46 cho Valorant, TFT & LoL trên mọi mạng, có hiệu lực sau khi khởi động lại máy',
     requiresAdmin: true,
     vanguardSafe: true,
     reversible: true,
@@ -196,6 +198,10 @@ const DEMO_WHITELIST = [
   'tftclient.exe',
   'league of legends.exe',
   'leagueclientux.exe',
+  'easyanticheat*',
+  'beservice*',
+  'sguard64.exe',
+  'msedgewebview2.exe',
   'memory compression',
   'secure system',
   'csrss.exe',
@@ -295,6 +301,7 @@ export async function toggleGameQos(enabled: boolean): Promise<ActionResult> {
   if (!isTauriRuntime()) {
     await new Promise((resolve) => setTimeout(resolve, 900));
     DEMO_TWEAKS.qosEnabled = enabled;
+    DEMO_TWEAKS.qosNeedsRestart = enabled;
     return demoNoop(`Đã mô phỏng QoS DSCP 46 = ${enabled ? 'ON' : 'OFF'}`);
   }
   return invoke<ActionResult>('toggle_game_qos', { enabled });
@@ -531,6 +538,7 @@ const DEMO_PERF: PerfReport = {
     startedAtUnix: 1798719000,
     durationSecs: 1130,
     cpuAvg: 31,
+    cpuThreadAvg: 68,
     ramFreeMinMb: 3245,
     gpuAvg: 57,
     gpuTempMax: 76,
@@ -555,16 +563,39 @@ const DEMO_PERF: PerfReport = {
     heatLimited: false,
   },
   liveCpuPercent: 33,
+  liveCpuThreadPercent: 71,
   liveRamFreeMb: 3410,
   liveFps: null,
   fps: { enabled: false, riotGames: false, measuring: false, problem: null },
   sessions: [
+    {
+      id: 3,
+      game: 'valorant',
+      startedAtUnix: 1798716000,
+      durationSecs: 3356,
+      cpuAvg: 34,
+      cpuThreadAvg: 93,
+      ramFreeMinMb: 5817,
+      gpuAvg: 59,
+      gpuTempMax: 75,
+      gpuPowerLimitW: 45,
+      gpuPowerMaxW: 75,
+      powerLimitedShare: 0.1,
+      heatLimitedShare: 0,
+      fpsCap: null,
+      fpsCapLow: false,
+      fpsAvg: 203.7,
+      fpsLow: 119.8,
+      fpsSeen: null,
+      bottleneck: 'cpu_thread',
+    },
     {
       id: 2,
       game: 'valorant',
       startedAtUnix: 1798712000,
       durationSecs: 2460,
       cpuAvg: 48,
+      cpuThreadAvg: 82,
       ramFreeMinMb: 2890,
       gpuAvg: 94,
       gpuTempMax: 81,
@@ -585,6 +616,7 @@ const DEMO_PERF: PerfReport = {
       startedAtUnix: 1798640000,
       durationSecs: 1860,
       cpuAvg: 28,
+      cpuThreadAvg: null,
       ramFreeMinMb: 4040,
       gpuAvg: 40,
       gpuTempMax: 60,

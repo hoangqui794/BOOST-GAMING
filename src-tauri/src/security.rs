@@ -20,6 +20,8 @@ pub enum SystemBinary {
     NetSh,
     Sc,
     PowerShellReadOnly,
+    /// Ends a background app the player chose to close.
+    TaskKill,
     /// Read-only sensor queries; installed by the NVIDIA driver, absent on other GPUs.
     NvidiaSmi,
 }
@@ -36,6 +38,7 @@ impl SystemBinary {
             Self::NetSh => r"System32\netsh.exe",
             Self::Sc => r"System32\sc.exe",
             Self::PowerShellReadOnly => r"System32\WindowsPowerShell\v1.0\powershell.exe",
+            Self::TaskKill => r"System32\taskkill.exe",
             Self::NvidiaSmi => r"System32\nvidia-smi.exe",
         };
         sys_root.join(rel)

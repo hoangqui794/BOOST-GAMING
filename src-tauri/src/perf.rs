@@ -6,16 +6,20 @@ use sysinfo::System;
 
 use crate::error::{AppError, AppResult};
 use crate::fps::{event_time_now, FpsMeter, FpsProblem, FpsReading, FrameStats};
+use crate::gpu::{card_in_use, is_nvidia, GpuCounters};
 use crate::graphics;
 use crate::models::{DetectedGame, GameId};
 use crate::rollback::RollbackStore;
 use crate::security::{run_system_binary, SystemBinary};
+use crate::threads::ThreadLoad;
 
 /// Each GPU reading costs roughly 70 ms of CPU, so sample sparingly while a match is on.
 const SAMPLE_INTERVAL: Duration = Duration::from_secs(10);
 /// Shorter sessions are lobby visits or crashes and would only mislead comparisons.
 const MIN_SESSION_SECS: i64 = 120;
 const LOW_RAM_MB: u64 = 700;
+/// From here on, one thread has no time left and the rest of the game waits for it.
+const BUSY_THREAD_PERCENT: f32 = 85.0;
 
 /// NVML `clocks_event_reasons` bits.
 const REASON_POWER_CAP: u64 = 0x04;
@@ -44,10 +48,13 @@ pub enum Bottleneck {
     GpuPower,
     Gpu,
     Cpu,
+    /// One thread is at its limit while the CPU as a whole is not.
+    CpuThread,
     None,
 }
 
-/// Averages of one play session. `None` GPU fields mean no NVIDIA sensor was available.
+/// Averages of one play session. `None` GPU fields mean there was no reading; temperature and
+/// power come from NVIDIA's driver only.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PerfSession {
@@ -56,6 +63,8 @@ pub struct PerfSession {
     pub started_at_unix: i64,
     pub duration_secs: i64,
     pub cpu_avg: f32,
+    /// The game's busiest thread, in percent of one CPU core.
+    pub cpu_thread_avg: Option<f32>,
     pub ram_free_min_mb: u64,
     pub gpu_avg: Option<f32>,
     pub gpu_temp_max: Option<f32>,
@@ -81,6 +90,7 @@ pub struct PerfReport {
     pub live: Option<PerfSession>,
     pub live_gpu: Option<GpuSample>,
     pub live_cpu_percent: Option<f32>,
+    pub live_cpu_thread_percent: Option<f32>,
     pub live_ram_free_mb: Option<u64>,
     pub live_fps: Option<f32>,
     pub fps: FpsStatus,
@@ -100,6 +110,14 @@ pub struct FpsStatus {
 const KEY_FPS_ENABLED: &str = "fps_meter_enabled";
 const KEY_FPS_RIOT: &str = "fps_meter_riot_games";
 
+/// The game already runs as fast as its own FPS limit allows.
+fn reaches_its_cap(s: &PerfSession) -> bool {
+    match (s.fps_cap, s.fps_avg) {
+        (Some(cap), Some(fps)) => cap > 0 && fps >= cap as f32 * 0.95,
+        _ => false,
+    }
+}
+
 /// Names the first thing holding FPS back, most harmful first.
 pub fn find_bottleneck(s: &PerfSession) -> Bottleneck {
     let gpu = s.gpu_avg.unwrap_or(0.0);
@@ -115,6 +133,8 @@ pub fn find_bottleneck(s: &PerfSession) -> Bottleneck {
         Bottleneck::Gpu
     } else if s.cpu_avg >= 85.0 {
         Bottleneck::Cpu
+    } else if s.cpu_thread_avg.is_some_and(|t| t >= BUSY_THREAD_PERCENT) && !reaches_its_cap(s) {
+        Bottleneck::CpuThread
     } else {
         Bottleneck::None
     }
@@ -140,7 +160,7 @@ fn parse_gpu_sample(csv: &str) -> Option<GpuSample> {
 }
 
 /// Reads driver sensors through NVIDIA's own tool. Never touches the game process.
-fn read_gpu_sample() -> Option<GpuSample> {
+fn read_nvidia_sample() -> Option<GpuSample> {
     let output = run_system_binary(
         SystemBinary::NvidiaSmi,
         &[
@@ -155,6 +175,44 @@ fn read_gpu_sample() -> Option<GpuSample> {
     parse_gpu_sample(&String::from_utf8_lossy(&output.stdout))
 }
 
+/// Readings about one running game. Each covers the time since the one before.
+struct GameLoad {
+    pid: u32,
+    threads: ThreadLoad,
+    cards: Option<GpuCounters>,
+}
+
+impl GameLoad {
+    fn new(pid: u32) -> Self {
+        Self {
+            pid,
+            threads: ThreadLoad::new(pid),
+            cards: GpuCounters::open(),
+        }
+    }
+
+    fn read_gpu(&self) -> Option<GpuSample> {
+        let card = self
+            .cards
+            .as_ref()
+            .and_then(|cards| card_in_use(&cards.read(), self.pid));
+        // NVIDIA's tool adds temperature and power, but would describe an idle NVIDIA card while
+        // the game runs on another one.
+        let is_other_maker = card.is_some_and(|card| is_nvidia(card.luid) == Some(false));
+        let detailed = if is_other_maker {
+            None
+        } else {
+            read_nvidia_sample()
+        };
+        detailed.or_else(|| {
+            card.map(|card| GpuSample {
+                usage_percent: Some(card.usage_percent),
+                ..GpuSample::default()
+            })
+        })
+    }
+}
+
 #[derive(Clone)]
 struct Recording {
     /// Riot games use their stable key, others their name.
@@ -165,6 +223,8 @@ struct Recording {
     fps_cap_low: bool,
     samples: u32,
     cpu_sum: f32,
+    thread_samples: u32,
+    thread_sum: f32,
     ram_free_min_mb: u64,
     gpu_samples: u32,
     gpu_sum: f32,
@@ -172,6 +232,7 @@ struct Recording {
     power_limited: u32,
     heat_limited: u32,
     last_cpu: f32,
+    last_thread: Option<f32>,
     last_ram_free_mb: u64,
     last_gpu: Option<GpuSample>,
     frames: Arc<Mutex<FrameStats>>,
@@ -192,6 +253,8 @@ impl Recording {
             fps_cap_low: graphics::raised_frame_cap(cap).is_some(),
             samples: 0,
             cpu_sum: 0.0,
+            thread_samples: 0,
+            thread_sum: 0.0,
             ram_free_min_mb: u64::MAX,
             gpu_samples: 0,
             gpu_sum: 0.0,
@@ -199,6 +262,7 @@ impl Recording {
             power_limited: 0,
             heat_limited: 0,
             last_cpu: 0.0,
+            last_thread: None,
             last_ram_free_mb: 0,
             last_gpu: None,
             frames: Arc::default(),
@@ -212,9 +276,20 @@ impl Recording {
             .unwrap_or_default()
     }
 
-    fn add(&mut self, cpu: f32, ram_free_mb: u64, gpu: Option<GpuSample>) {
+    fn add(
+        &mut self,
+        cpu: f32,
+        busiest_thread: Option<f32>,
+        ram_free_mb: u64,
+        gpu: Option<GpuSample>,
+    ) {
         self.samples += 1;
         self.cpu_sum += cpu;
+        if let Some(percent) = busiest_thread {
+            self.thread_samples += 1;
+            self.thread_sum += percent;
+            self.last_thread = Some(percent);
+        }
         self.ram_free_min_mb = self.ram_free_min_mb.min(ram_free_mb);
         self.last_cpu = cpu;
         self.last_ram_free_mb = ram_free_mb;
@@ -248,6 +323,8 @@ impl Recording {
             started_at_unix: self.started_at_unix,
             duration_secs: (now - self.started_at_unix).max(0),
             cpu_avg: self.cpu_sum / self.samples as f32,
+            cpu_thread_avg: (self.thread_samples > 0)
+                .then_some(self.thread_sum / self.thread_samples as f32),
             ram_free_min_mb: self.ram_free_min_mb,
             gpu_avg: (self.gpu_samples > 0).then_some(self.gpu_sum / self.gpu_samples as f32),
             gpu_temp_max: self.gpu_temp_max,
@@ -368,6 +445,7 @@ impl PerfRecorder {
         Ok(PerfReport {
             live_gpu: latest.and_then(|r| r.last_gpu),
             live_cpu_percent: latest.map(|r| r.last_cpu),
+            live_cpu_thread_percent: latest.and_then(|r| r.last_thread),
             live_ram_free_mb: latest.map(|r| r.last_ram_free_mb),
             live_fps: latest.and_then(|r| r.fps().current),
             fps: *self.fps.lock().map_err(|_| AppError::StateLock)?,
@@ -390,7 +468,7 @@ impl PerfRecorder {
         save_session(recording, store);
     }
 
-    fn tick(&self, sys: &mut System, store: &RollbackStore) {
+    fn tick(&self, sys: &mut System, load: &mut Option<GameLoad>, store: &RollbackStore) {
         let game = self.game.lock().ok().and_then(|g| g.clone());
         let now = RollbackStore::now_unix();
 
@@ -409,19 +487,27 @@ impl PerfRecorder {
         };
         save_session(finished, store);
         self.update_meter();
-        if game.is_none() {
+        let Some(game) = game else {
+            *load = None;
             return;
-        }
+        };
 
         sys.refresh_cpu_usage();
         sys.refresh_memory();
         let cpu = sys.global_cpu_usage();
         let ram_free_mb = sys.available_memory() / (1024 * 1024);
         // Read outside the lock: the driver tool may take a moment to answer.
-        let gpu = read_gpu_sample();
+        let (gpu, busiest_thread) = match load {
+            Some(load) if load.pid == game.pid => (load.read_gpu(), load.threads.busiest_percent()),
+            // A new game: what it uses shows from the next sample on.
+            _ => {
+                *load = Some(GameLoad::new(game.pid));
+                (None, None)
+            }
+        };
         if let Ok(mut guard) = self.recording.lock() {
             if let Some(recording) = guard.as_mut() {
-                recording.add(cpu, ram_free_mb, gpu);
+                recording.add(cpu, busiest_thread, ram_free_mb, gpu);
             }
         }
     }
@@ -444,11 +530,12 @@ pub fn start_recorder(recorder: Arc<PerfRecorder>, store: Arc<RollbackStore>) {
         .name("zapboost-perf".into())
         .spawn(move || {
             let mut sys = System::new();
+            let mut load = None;
             loop {
                 // CPU usage is the average since the previous refresh, i.e. over this interval.
                 sys.refresh_cpu_usage();
                 std::thread::sleep(SAMPLE_INTERVAL);
-                recorder.tick(&mut sys, &store);
+                recorder.tick(&mut sys, &mut load, &store);
             }
         });
 }
@@ -518,10 +605,16 @@ mod tests {
     fn averages_a_session_and_names_the_bottleneck() {
         let mut rec = Recording::new(&game(), 1_000);
         assert!(rec.summary(1_000).is_none());
-        rec.add(40.0, 4_000, Some(sample("90, 70, 45, 45, 75, 0x4")));
-        rec.add(60.0, 3_000, Some(sample("100, 76, 45, 45, 75, 0x4")));
+        rec.add(40.0, None, 4_000, Some(sample("90, 70, 45, 45, 75, 0x4")));
+        rec.add(
+            60.0,
+            Some(70.0),
+            3_000,
+            Some(sample("100, 76, 45, 45, 75, 0x4")),
+        );
         let s = rec.summary(1_200).expect("has samples");
         assert_eq!((s.cpu_avg, s.gpu_avg), (50.0, Some(95.0)));
+        assert_eq!(s.cpu_thread_avg, Some(70.0), "only what was read");
         assert_eq!((s.gpu_temp_max, s.ram_free_min_mb), (Some(76.0), 3_000));
         assert_eq!(s.duration_secs, 200);
         assert_eq!(s.bottleneck, Bottleneck::GpuPower);
@@ -543,5 +636,19 @@ mod tests {
             }),
             Bottleneck::Cpu
         );
+
+        // The GPU waits and the CPU looks idle, yet one thread has nothing left to give.
+        let one_thread = |s: &mut PerfSession| {
+            s.gpu_avg = Some(59.0);
+            s.cpu_avg = 34.0;
+            s.cpu_thread_avg = Some(93.0);
+        };
+        let mut limited = s.clone();
+        one_thread(&mut limited);
+        assert_eq!(find_bottleneck(&limited), Bottleneck::CpuThread);
+        limited.fps_cap = Some(120);
+        assert_eq!(find_bottleneck(&limited), Bottleneck::CpuThread);
+        limited.fps_avg = Some(119.0);
+        assert_eq!(find_bottleneck(&limited), Bottleneck::None, "at its limit");
     }
 }

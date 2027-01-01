@@ -58,6 +58,12 @@ const VERDICTS: Record<Bottleneck, { short: string; title: string; advice: strin
     title: 'CPU đang chạy hết sức',
     advice: 'Đóng app nền và bật Power Plan High Performance.',
   },
+  cpu_thread: {
+    short: 'CPU nghẽn một luồng',
+    title: 'Một luồng CPU đang chạy hết sức',
+    advice:
+      'Game dồn việc vào một luồng nên CPU tổng trông vẫn rảnh. Đóng app nền và bật Power Plan High Performance; hạ độ phân giải không giúp thêm FPS.',
+  },
   none: {
     short: 'Ổn',
     title: 'Chưa thấy phần cứng nào quá tải',
@@ -152,6 +158,9 @@ export function PerformancePage({ fpsCapNotice, adminAction, onError }: Performa
           ? 'Đang chờ khung hình'
           : 'Chưa đo được';
 
+  // Windows reports the load of any card; heat and power come from NVIDIA's driver alone.
+  const nvidiaOnly = gpu !== null && gpu.temperatureC === null ? 'Chỉ có với GPU NVIDIA' : '';
+
   const readouts = [
     {
       label: 'FPS',
@@ -161,23 +170,31 @@ export function PerformancePage({ fpsCapNotice, adminAction, onError }: Performa
     {
       label: 'GPU',
       value: gpu?.usagePercent != null ? `${gpu.usagePercent.toFixed(0)}%` : '—',
-      note: live?.gpuAvg != null ? `Trung bình ${live.gpuAvg.toFixed(0)}%` : 'Chỉ đọc được GPU NVIDIA',
+      note: live?.gpuAvg != null ? `Trung bình ${live.gpuAvg.toFixed(0)}%` : 'Chưa có số liệu',
     },
     {
       label: 'Nhiệt độ GPU',
       value: gpu?.temperatureC != null ? `${gpu.temperatureC.toFixed(0)}°C` : '—',
-      note: live?.gpuTempMax != null ? `Cao nhất ${live.gpuTempMax.toFixed(0)}°C` : '',
+      note: live?.gpuTempMax != null ? `Cao nhất ${live.gpuTempMax.toFixed(0)}°C` : nvidiaOnly,
     },
     {
       label: 'Điện GPU',
       value: gpu?.powerW != null ? `${gpu.powerW.toFixed(0)} W` : '—',
       note:
-        gpu?.powerLimitW != null ? `Trần lúc này ${gpu.powerLimitW.toFixed(0)} W, tự thay đổi` : '',
+        gpu?.powerLimitW != null
+          ? `Trần lúc này ${gpu.powerLimitW.toFixed(0)} W, tự thay đổi`
+          : nvidiaOnly,
     },
     {
       label: 'CPU',
       value: report?.liveCpuPercent != null ? `${report.liveCpuPercent.toFixed(0)}%` : '—',
-      note: live ? `Trung bình ${live.cpuAvg.toFixed(0)}%` : '',
+      note: live
+        ? `Trung bình ${live.cpuAvg.toFixed(0)}%${
+            report?.liveCpuThreadPercent != null
+              ? `, luồng bận nhất ${report.liveCpuThreadPercent.toFixed(0)}%`
+              : ''
+          }`
+        : '',
     },
     {
       label: 'RAM còn trống',
@@ -297,7 +314,12 @@ export function PerformancePage({ fpsCapNotice, adminAction, onError }: Performa
                   {s.gpuAvg !== null ? `${s.gpuAvg.toFixed(0)}%` : '—'}
                 </td>
                 <td className="num">{s.gpuTempMax !== null ? `${s.gpuTempMax.toFixed(0)}°C` : '—'}</td>
-                <td className="num">{s.cpuAvg.toFixed(0)}%</td>
+                <td className="num">
+                  {s.cpuAvg.toFixed(0)}%
+                  {s.cpuThreadAvg !== null && (
+                    <p className="whitespace-nowrap text-mute">1 luồng {s.cpuThreadAvg.toFixed(0)}%</p>
+                  )}
+                </td>
                 <td className="num">{formatMbToGb(s.ramFreeMinMb)}</td>
                 <td>
                   <Badge tone={s.bottleneck === 'none' ? 'ok' : 'warn'}>

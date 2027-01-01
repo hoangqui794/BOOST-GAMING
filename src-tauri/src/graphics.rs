@@ -6,10 +6,14 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use crate::error::{AppError, AppResult};
-use crate::models::{ActionResult, GameId, GpuInfo, GraphicsOverview, GraphicsPreset};
+use crate::models::{
+    ActionResult, GameId, GpuInfo, GraphicsOverview, GraphicsPreset, RollbackEntry,
+};
 use crate::optimizer::{read_game_mode_enabled, read_transparency_enabled};
 use crate::rollback::RollbackStore;
-use crate::security::{app_data_dir, run_system_binary, safe_atomic_write, SystemBinary};
+use crate::security::{
+    app_data_dir, ensure_contained_no_symlink, run_system_binary, safe_atomic_write, SystemBinary,
+};
 
 #[cfg(windows)]
 use winreg::{enums::*, RegKey};
@@ -174,25 +178,29 @@ pub fn find_tft_config() -> Option<PathBuf> {
         .join("Config");
     ["WindowsClient", "Windows"]
         .iter()
-        .map(|sub| base.join(sub).join("GameUserSettings.ini"))
+        .map(|sub| base.join(sub).join(USER_SETTINGS))
         .find(|p| p.is_file() && !is_symlink(p))
 }
 
-/// Locates known League `game.cfg` strictly inside standard Riot install roots.
+/// League's own folder, which holds `Game`, `Config` and `Logs`.
+pub fn league_root() -> Option<PathBuf> {
+    let exe = find_game_exe(GameId::LeagueOfLegends)?;
+    Some(exe.parent()?.parent()?.to_path_buf())
+}
+
+/// Locates League's `game.cfg`, beside the installed game or in the standard Riot folders.
 pub fn find_league_config() -> Option<PathBuf> {
-    let candidates = [
-        r"C:\Riot Games\League of Legends\Config\game.cfg",
-        r"D:\Riot Games\League of Legends\Config\game.cfg",
-        r"E:\Riot Games\League of Legends\Config\game.cfg",
-    ];
-    candidates
-        .iter()
-        .map(PathBuf::from)
+    let standard = ["C", "D", "E"]
+        .map(|drive| PathBuf::from(format!(r"{drive}:\Riot Games\League of Legends")));
+    league_root()
+        .into_iter()
+        .chain(standard)
+        .map(|root| root.join("Config").join("game.cfg"))
         .find(|p| p.is_file() && !is_symlink(p))
 }
 
-/// Locates known Valorant `GameUserSettings.ini` files under `%LOCALAPPDATA%\VALORANT\Saved\Config`.
-pub fn find_valorant_configs() -> Vec<PathBuf> {
+/// Locates a settings file in every account folder under `%LOCALAPPDATA%\VALORANT\Saved\Config`.
+fn find_valorant_files(name: &str) -> Vec<PathBuf> {
     let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") else {
         return Vec::new();
     };
@@ -200,25 +208,16 @@ pub fn find_valorant_configs() -> Vec<PathBuf> {
         .join("VALORANT")
         .join("Saved")
         .join("Config");
-    if !config_root.is_dir() {
+    let Ok(accounts) = fs::read_dir(&config_root) else {
         return Vec::new();
-    }
-    let mut results = Vec::new();
-    if let Ok(entries) = fs::read_dir(&config_root) {
-        for entry in entries.flatten() {
-            let dir = entry.path();
-            if !dir.is_dir() || is_symlink(&dir) {
-                continue;
-            }
-            for sub in ["Windows", "WindowsClient"] {
-                let candidate = dir.join(sub).join("GameUserSettings.ini");
-                if candidate.is_file() && !is_symlink(&candidate) {
-                    results.push(candidate);
-                }
-            }
-        }
-    }
-    results
+    };
+    accounts
+        .flatten()
+        .map(|account| account.path())
+        .filter(|dir| dir.is_dir() && !is_symlink(dir))
+        .flat_map(|dir| ["Windows", "WindowsClient"].map(|sub| dir.join(sub).join(name)))
+        .filter(|file| file.is_file() && !is_symlink(file))
+        .collect()
 }
 
 fn is_symlink(path: &Path) -> bool {
@@ -333,7 +332,7 @@ pub fn get_graphics_overview() -> GraphicsOverview {
         game_mode_enabled: read_game_mode_enabled(),
         hags_enabled: read_hags_enabled(),
         transparency_enabled: read_transparency_enabled(),
-        valorant_config_found: !find_valorant_configs().is_empty(),
+        valorant_config_found: !find_valorant_files(USER_SETTINGS).is_empty(),
         league_config_found: find_league_config().is_some(),
         tft_config_found: find_tft_config().is_some(),
         valorant_exe_found: val_exe.is_some(),
@@ -350,195 +349,234 @@ pub fn get_graphics_overview() -> GraphicsOverview {
     }
 }
 
-/// Returns strictly allow-listed, standard menu-exposed graphics key/value pairs grouped by INI
-/// section for each preset. Never touches hidden engine flags, textures, fog, or anti-cheat files.
-pub fn preset_ini_sections(
-    game: GameId,
-    preset: GraphicsPreset,
-) -> Vec<(&'static str, BTreeMap<&'static str, &'static str>)> {
-    let mut map = BTreeMap::new();
-    match game {
-        GameId::LeagueOfLegends => {
-            match preset {
-                GraphicsPreset::UltraLow => {
-                    map.insert("ShadowQuality", "0");
-                    map.insert("ShadowsEnabled", "0");
-                    map.insert("EffectsQuality", "0");
-                    map.insert("EnvironmentQuality", "0");
-                    map.insert("CharacterQuality", "0");
-                    map.insert("CharacterInking", "0");
-                    map.insert("EnableFXAA", "0");
-                    map.insert("WaitForVerticalSync", "0");
-                    map.insert("EnableGrassSwaying", "0");
-                }
-                GraphicsPreset::CompetitiveFps => {
-                    map.insert("ShadowQuality", "0");
-                    map.insert("ShadowsEnabled", "0");
-                    map.insert("EffectsQuality", "1");
-                    map.insert("EnvironmentQuality", "1");
-                    map.insert("CharacterQuality", "2");
-                    map.insert("CharacterInking", "0");
-                    map.insert("EnableFXAA", "0");
-                    map.insert("WaitForVerticalSync", "0");
-                    map.insert("EnableGrassSwaying", "0");
-                }
-                GraphicsPreset::Balanced => {
-                    map.insert("ShadowQuality", "1");
-                    map.insert("ShadowsEnabled", "1");
-                    map.insert("EffectsQuality", "2");
-                    map.insert("EnvironmentQuality", "2");
-                    map.insert("CharacterQuality", "3");
-                    map.insert("CharacterInking", "0");
-                    map.insert("EnableFXAA", "0");
-                    map.insert("WaitForVerticalSync", "0");
-                    map.insert("EnableGrassSwaying", "0");
-                }
-                GraphicsPreset::Quality => {
-                    map.insert("ShadowQuality", "3");
-                    map.insert("ShadowsEnabled", "1");
-                    map.insert("EffectsQuality", "3");
-                    map.insert("EnvironmentQuality", "3");
-                    map.insert("CharacterQuality", "4");
-                    map.insert("CharacterInking", "1");
-                    map.insert("EnableFXAA", "1");
-                    map.insert("WaitForVerticalSync", "0");
-                    map.insert("EnableGrassSwaying", "1");
-                }
-            }
-            let mut general = BTreeMap::new();
-            general.insert(
-                "HideEyeCandy",
-                if preset == GraphicsPreset::UltraLow {
-                    "1"
-                } else {
-                    "0"
-                },
-            );
-            vec![("Performance", map), ("General", general)]
-        }
-        GameId::TeamfightTactics => {
-            match preset {
-                GraphicsPreset::UltraLow => {
-                    map.insert("sg.ResolutionQuality", "75.000000");
-                    map.insert("sg.ViewDistanceQuality", "0");
-                    map.insert("sg.AntiAliasingQuality", "0");
-                    map.insert("sg.ShadowQuality", "0");
-                    map.insert("sg.GlobalIlluminationQuality", "0");
-                    map.insert("sg.ReflectionQuality", "0");
-                    map.insert("sg.PostProcessQuality", "0");
-                    map.insert("sg.TextureQuality", "0");
-                    map.insert("sg.EffectsQuality", "0");
-                    map.insert("sg.FoliageQuality", "0");
-                    map.insert("sg.ShadingQuality", "0");
-                }
-                GraphicsPreset::CompetitiveFps => {
-                    map.insert("sg.ResolutionQuality", "100.000000");
-                    map.insert("sg.ViewDistanceQuality", "0");
-                    map.insert("sg.AntiAliasingQuality", "0");
-                    map.insert("sg.ShadowQuality", "0");
-                    map.insert("sg.GlobalIlluminationQuality", "0");
-                    map.insert("sg.ReflectionQuality", "0");
-                    map.insert("sg.PostProcessQuality", "0");
-                    map.insert("sg.TextureQuality", "1");
-                    map.insert("sg.EffectsQuality", "0");
-                    map.insert("sg.FoliageQuality", "0");
-                    map.insert("sg.ShadingQuality", "0");
-                }
-                GraphicsPreset::Balanced => {
-                    map.insert("sg.ResolutionQuality", "100.000000");
-                    map.insert("sg.ViewDistanceQuality", "1");
-                    map.insert("sg.AntiAliasingQuality", "1");
-                    map.insert("sg.ShadowQuality", "1");
-                    map.insert("sg.GlobalIlluminationQuality", "1");
-                    map.insert("sg.ReflectionQuality", "1");
-                    map.insert("sg.PostProcessQuality", "1");
-                    map.insert("sg.TextureQuality", "2");
-                    map.insert("sg.EffectsQuality", "1");
-                    map.insert("sg.FoliageQuality", "1");
-                    map.insert("sg.ShadingQuality", "1");
-                }
-                GraphicsPreset::Quality => {
-                    map.insert("sg.ResolutionQuality", "100.000000");
-                    map.insert("sg.ViewDistanceQuality", "3");
-                    map.insert("sg.AntiAliasingQuality", "2");
-                    map.insert("sg.ShadowQuality", "2");
-                    map.insert("sg.GlobalIlluminationQuality", "2");
-                    map.insert("sg.ReflectionQuality", "2");
-                    map.insert("sg.PostProcessQuality", "2");
-                    map.insert("sg.TextureQuality", "3");
-                    map.insert("sg.EffectsQuality", "2");
-                    map.insert("sg.FoliageQuality", "2");
-                    map.insert("sg.ShadingQuality", "2");
-                }
-            }
-            let mut tft_settings = BTreeMap::new();
-            tft_settings.insert("bUseVSync", "False");
-            vec![
-                ("ScalabilityGroups", map),
-                ("/Script/TFTSettings.TFTUserSettings", tft_settings),
-            ]
-        }
-        GameId::Valorant => {
-            match preset {
-                GraphicsPreset::UltraLow => {
-                    map.insert("sg.ResolutionQuality", "75.000000");
-                    map.insert("sg.ViewDistanceQuality", "0");
-                    map.insert("sg.AntiAliasingQuality", "0");
-                    map.insert("sg.ShadowQuality", "0");
-                    map.insert("sg.PostProcessQuality", "0");
-                    map.insert("sg.TextureQuality", "0");
-                    map.insert("sg.EffectsQuality", "0");
-                    map.insert("sg.FoliageQuality", "0");
-                    map.insert("sg.ShadingQuality", "0");
-                }
-                GraphicsPreset::CompetitiveFps => {
-                    map.insert("sg.ResolutionQuality", "100.000000");
-                    map.insert("sg.ViewDistanceQuality", "0");
-                    map.insert("sg.AntiAliasingQuality", "0");
-                    map.insert("sg.ShadowQuality", "0");
-                    map.insert("sg.PostProcessQuality", "0");
-                    map.insert("sg.TextureQuality", "0");
-                    map.insert("sg.EffectsQuality", "0");
-                    map.insert("sg.FoliageQuality", "0");
-                    map.insert("sg.ShadingQuality", "0");
-                }
-                GraphicsPreset::Balanced => {
-                    map.insert("sg.ResolutionQuality", "100.000000");
-                    map.insert("sg.ViewDistanceQuality", "1");
-                    map.insert("sg.AntiAliasingQuality", "1");
-                    map.insert("sg.ShadowQuality", "1");
-                    map.insert("sg.PostProcessQuality", "0");
-                    map.insert("sg.TextureQuality", "2");
-                    map.insert("sg.EffectsQuality", "1");
-                    map.insert("sg.FoliageQuality", "0");
-                    map.insert("sg.ShadingQuality", "1");
-                }
-                GraphicsPreset::Quality => {
-                    map.insert("sg.ResolutionQuality", "100.000000");
-                    map.insert("sg.ViewDistanceQuality", "3");
-                    map.insert("sg.AntiAliasingQuality", "2");
-                    map.insert("sg.ShadowQuality", "2");
-                    map.insert("sg.PostProcessQuality", "2");
-                    map.insert("sg.TextureQuality", "3");
-                    map.insert("sg.EffectsQuality", "2");
-                    map.insert("sg.FoliageQuality", "2");
-                    map.insert("sg.ShadingQuality", "2");
-                }
-            }
-            let mut val_settings = BTreeMap::new();
-            val_settings.insert("bUseVSync", "False");
-            vec![
-                ("ScalabilityGroups", map),
-                ("/Script/ShooterGame.ShooterGameUserSettings", val_settings),
-            ]
+/// A value for each preset, in the order of `PRESETS`.
+type PerPreset = [&'static str; 4];
+/// Settings of one INI section.
+type Section = (&'static str, &'static [(&'static str, PerPreset)]);
+
+const PRESETS: [GraphicsPreset; 4] = [
+    GraphicsPreset::UltraLow,
+    GraphicsPreset::CompetitiveFps,
+    GraphicsPreset::Balanced,
+    GraphicsPreset::Quality,
+];
+
+/// Leaves the player's own choice alone.
+const KEEP: &str = "";
+
+// Only options from the games' own menus and the engine levels behind them. Hidden engine flags,
+// fog and anti-cheat files are never touched.
+
+const LEAGUE: &[Section] = &[
+    (
+        "Performance",
+        &[
+            ("ShadowQuality", ["0", "0", "1", "3"]),
+            ("ShadowsEnabled", ["0", "0", "1", "1"]),
+            ("EffectsQuality", ["0", "1", "2", "3"]),
+            ("EnvironmentQuality", ["0", "1", "2", "3"]),
+            ("CharacterQuality", ["0", "2", "3", "4"]),
+            ("CharacterInking", ["0", "0", "0", "1"]),
+            ("EnableFXAA", ["0", "0", "0", "1"]),
+            ("WaitForVerticalSync", ["0", "0", "0", "0"]),
+            ("EnableGrassSwaying", ["0", "0", "0", "1"]),
+        ],
+    ),
+    ("General", &[("HideEyeCandy", ["1", "0", "0", "0"])]),
+];
+
+const VALORANT: &[Section] = &[
+    (
+        "ScalabilityGroups",
+        &[
+            ("sg.ViewDistanceQuality", ["0", "0", "1", "3"]),
+            ("sg.AntiAliasingQuality", ["0", "0", "1", "2"]),
+            ("sg.ShadowQuality", ["0", "0", "1", "2"]),
+            ("sg.PostProcessQuality", ["0", "0", "0", "2"]),
+            ("sg.TextureQuality", ["0", "0", "2", "3"]),
+            ("sg.EffectsQuality", ["0", "0", "1", "2"]),
+            ("sg.FoliageQuality", ["0", "0", "0", "2"]),
+            ("sg.ShadingQuality", ["0", "0", "1", "2"]),
+        ],
+    ),
+    (
+        "/Script/ShooterGame.ShooterGameUserSettings",
+        &[(V_SYNC, ["False"; 4])],
+    ),
+];
+
+/// What the player sees in Valorant's video menu.
+const VALORANT_MENU: &[Section] = &[(
+    "Settings",
+    &[
+        ("EAresIntSettingName::MaterialQuality", ["0", "0", "1", "2"]),
+        ("EAresIntSettingName::TextureQuality", ["0", "0", "1", "2"]),
+        ("EAresIntSettingName::DetailQuality", ["0", "0", "1", "2"]),
+        ("EAresIntSettingName::UIQuality", ["0", "0", "1", "2"]),
+        ("EAresIntSettingName::AntiAliasing", ["0", "0", "1", "2"]),
+        (
+            "EAresIntSettingName::AnisotropicFiltering",
+            ["1", "4", "8", "16"],
+        ),
+        (
+            "EAresBoolSettingName::ShadowsEnabled",
+            ["False", "False", "True", "True"],
+        ),
+        (
+            "EAresBoolSettingName::ImproveClarity",
+            ["False", KEEP, KEEP, KEEP],
+        ),
+    ],
+)];
+
+/// Every engine level follows `QualitySettingPreset` below.
+const TFT_LEVEL: PerPreset = ["0", "0", "1", "2"];
+const TFT_RESOLUTION: PerPreset = ["75", "100", "100", "100"];
+const TFT_SETTINGS: &str = "/Script/TFTSettings.TFTUserSettings";
+
+const TFT: &[Section] = &[
+    (
+        "ScalabilityGroups",
+        &[
+            ("sg.ResolutionQuality", TFT_RESOLUTION),
+            ("sg.ViewDistanceQuality", TFT_LEVEL),
+            ("sg.AntiAliasingQuality", TFT_LEVEL),
+            ("sg.ShadowQuality", TFT_LEVEL),
+            ("sg.GlobalIlluminationQuality", TFT_LEVEL),
+            ("sg.ReflectionQuality", TFT_LEVEL),
+            ("sg.PostProcessQuality", TFT_LEVEL),
+            ("sg.TextureQuality", TFT_LEVEL),
+            ("sg.EffectsQuality", TFT_LEVEL),
+            ("sg.FoliageQuality", TFT_LEVEL),
+            ("sg.ShadingQuality", TFT_LEVEL),
+            ("sg.LandscapeQuality", TFT_LEVEL),
+        ],
+    ),
+    (TFT_SETTINGS, &[(V_SYNC, ["False"; 4])]),
+];
+
+/// TFT keeps the player's choice in one line, `GraphicsSettings=(Name=Value,...)`, and sets the
+/// engine levels from it. Changing only those levels lasts until the game writes its file again.
+const TFT_GRAPHICS: &str = "GraphicsSettings";
+const TFT_FIELDS: &[(&str, PerPreset)] = &[
+    ("bPerformanceMode", ["True", "False", "False", "False"]),
+    ("bDynamicShadowsEnabled", ["False", "False", "True", "True"]),
+    ("QualitySettingPreset", TFT_LEVEL),
+    ("RenderResolutionScale", TFT_RESOLUTION),
+    // TFT also rates the PC at every start. With 1 it keeps the player's choice over that rating.
+    ("AutomaticGraphicsMode", ["1"; 4]),
+];
+
+/// Unreal Engine leaves out settings that are at their default, which for V-Sync is off.
+const V_SYNC: &str = "bUseVSync";
+
+/// The config files that presets change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ConfigFile {
+    League,
+    Tft,
+    /// Engine levels of one Valorant account.
+    Valorant,
+    /// Menu options of one Valorant account. Riot syncs crosshair, sensitivity and the like with
+    /// the account, but graphics options stay on the PC.
+    ValorantMenu,
+}
+
+impl ConfigFile {
+    fn sections(self) -> &'static [Section] {
+        match self {
+            Self::League => LEAGUE,
+            Self::Tft => TFT,
+            Self::Valorant => VALORANT,
+            Self::ValorantMenu => VALORANT_MENU,
         }
     }
+
+    /// The plain `key=value` settings of `preset`, per INI section.
+    fn settings(self, preset: GraphicsPreset) -> Vec<(&'static str, Settings<'static>)> {
+        self.sections()
+            .iter()
+            .map(|(section, keys)| (*section, pick(keys, preset)))
+            .collect()
+    }
+}
+
+type Settings<'a> = BTreeMap<&'a str, &'a str>;
+
+fn pick(keys: &[(&'static str, PerPreset)], preset: GraphicsPreset) -> Settings<'static> {
+    let column = PRESETS.iter().position(|p| *p == preset).unwrap_or(0);
+    keys.iter()
+        .map(|(key, values)| (*key, values[column]))
+        .filter(|(_, value)| *value != KEEP)
+        .collect()
+}
+
+/// The inside of a `(Name=Value,...)` value, split at its commas.
+fn struct_parts(value: &str) -> Vec<&str> {
+    let value = value.trim();
+    value
+        .strip_prefix('(')
+        .and_then(|rest| rest.strip_suffix(')'))
+        .unwrap_or(value)
+        .split(',')
+        .filter(|part| !part.is_empty())
+        .collect()
+}
+
+/// Changes fields of a `(Name=Value,...)` value, adds missing ones and keeps the rest as it is.
+fn patch_struct(value: &str, updates: &Settings) -> String {
+    let mut parts: Vec<String> = struct_parts(value).into_iter().map(String::from).collect();
+    for (name, new) in updates {
+        let field = format!("{name}={new}");
+        let known = parts.iter_mut().find(|part| {
+            part.split_once('=')
+                .is_some_and(|(known, _)| known.trim() == *name)
+        });
+        match known {
+            Some(part) => *part = field,
+            None => parts.push(field),
+        }
+    }
+    format!("({})", parts.join(","))
+}
+
+fn read_section<'a>(content: &'a str, section: &str) -> Settings<'a> {
+    let header = format!("[{section}]");
+    let mut in_section = false;
+    let mut values = BTreeMap::new();
+    for line in content.lines().map(str::trim) {
+        if line.starts_with('[') && line.ends_with(']') {
+            in_section = line.eq_ignore_ascii_case(&header);
+        } else if in_section {
+            if let Some((key, value)) = line.split_once('=') {
+                values.insert(key.trim(), value.trim());
+            }
+        }
+    }
+    values
+}
+
+fn patch_preset(file: ConfigFile, preset: GraphicsPreset, original: &str) -> String {
+    let patched = patch_ini_sections(original, &file.settings(preset));
+    if file != ConfigFile::Tft {
+        return patched;
+    }
+    let current = read_section(original, TFT_SETTINGS);
+    let graphics = patch_struct(
+        current.get(TFT_GRAPHICS).copied().unwrap_or_default(),
+        &pick(TFT_FIELDS, preset),
+    );
+    patch_ini_section(
+        &patched,
+        TFT_SETTINGS,
+        &BTreeMap::from([(TFT_GRAPHICS, graphics.as_str())]),
+    )
 }
 
 fn flush_missing_keys(
     out_lines: &mut Vec<String>,
     applied_keys: &BTreeMap<&str, bool>,
-    updates: &BTreeMap<&'static str, &'static str>,
+    updates: &Settings,
 ) {
     if !applied_keys.values().any(|done| !*done) {
         return;
@@ -561,11 +599,7 @@ fn flush_missing_keys(
 }
 
 /// Patches only allow-listed keys inside a specific INI section while preserving all other lines.
-pub fn patch_ini_section(
-    original: &str,
-    section_name: &str,
-    updates: &BTreeMap<&'static str, &'static str>,
-) -> String {
+fn patch_ini_section(original: &str, section_name: &str, updates: &Settings) -> String {
     let target_header = format!("[{section_name}]");
     let mut in_section = false;
     let mut section_found = false;
@@ -618,10 +652,7 @@ pub fn patch_ini_section(
 }
 
 /// Patches allow-listed keys across multiple INI sections while preserving all other lines.
-pub fn patch_ini_sections(
-    original: &str,
-    sections: &[(&'static str, BTreeMap<&'static str, &'static str>)],
-) -> String {
+fn patch_ini_sections(original: &str, sections: &[(&str, Settings)]) -> String {
     sections
         .iter()
         .fold(original.to_string(), |acc, (section, updates)| {
@@ -640,52 +671,64 @@ fn ini_values_match(actual: &str, expected: &str) -> bool {
 }
 
 /// Every graphics config file ZapBoost would patch for `game`.
-fn config_paths(game: GameId) -> Vec<PathBuf> {
+fn config_files(game: GameId) -> Vec<(ConfigFile, PathBuf)> {
+    let found = |kind: ConfigFile, paths: Vec<PathBuf>| paths.into_iter().map(move |p| (kind, p));
     match game {
-        GameId::Valorant => find_valorant_configs(),
-        GameId::TeamfightTactics => find_tft_config().into_iter().collect(),
-        GameId::LeagueOfLegends => find_league_config().into_iter().collect(),
+        GameId::Valorant => found(ConfigFile::Valorant, find_valorant_files(USER_SETTINGS))
+            .chain(found(
+                ConfigFile::ValorantMenu,
+                find_valorant_files(VALORANT_MENU_FILE),
+            ))
+            .collect(),
+        GameId::TeamfightTactics => {
+            found(ConfigFile::Tft, find_tft_config().into_iter().collect()).collect()
+        }
+        GameId::LeagueOfLegends => found(
+            ConfigFile::League,
+            find_league_config().into_iter().collect(),
+        )
+        .collect(),
     }
 }
 
-/// Returns the preset whose every key across every target section currently matches in `content`.
-pub fn detect_preset(game: GameId, content: &str) -> Option<GraphicsPreset> {
-    [
-        GraphicsPreset::UltraLow,
-        GraphicsPreset::CompetitiveFps,
-        GraphicsPreset::Balanced,
-        GraphicsPreset::Quality,
-    ]
-    .into_iter()
-    .find(|preset| {
-        let sections = preset_ini_sections(game, *preset);
-        sections.iter().all(|(section, expected)| {
-            let header = format!("[{section}]");
-            let mut in_section = false;
-            let mut current: BTreeMap<&str, &str> = BTreeMap::new();
-            for line in content.lines().map(str::trim) {
-                if line.starts_with('[') && line.ends_with(']') {
-                    in_section = line.eq_ignore_ascii_case(&header);
-                } else if in_section {
-                    if let Some((key, value)) = line.split_once('=') {
-                        current.insert(key.trim(), value.trim());
-                    }
-                }
-            }
-            expected.iter().all(|(key, value)| {
-                current
-                    .get(key)
-                    .is_some_and(|actual| ini_values_match(actual, value))
-            })
+/// Returns the preset whose every setting is in effect in `content`.
+fn detect_preset(file: ConfigFile, content: &str) -> Option<GraphicsPreset> {
+    let has = |current: &Settings, wanted: &Settings| {
+        wanted.iter().all(|(key, value)| match current.get(key) {
+            Some(actual) => ini_values_match(actual, value),
+            None => *key == V_SYNC,
         })
+    };
+    PRESETS.into_iter().find(|preset| {
+        if file == ConfigFile::Tft {
+            let current = read_section(content, TFT_SETTINGS);
+            let graphics: Settings =
+                struct_parts(current.get(TFT_GRAPHICS).copied().unwrap_or_default())
+                    .into_iter()
+                    .filter_map(|part| part.split_once('='))
+                    .collect();
+            return has(&graphics, &pick(TFT_FIELDS, *preset))
+                && has(&current, &BTreeMap::from([(V_SYNC, "False")]));
+        }
+        file.settings(*preset)
+            .iter()
+            .all(|(section, wanted)| has(&read_section(content, section), wanted))
     })
 }
 
-/// Reads the preset in effect from disk; `None` unless all of the game's config files agree.
+/// Reads the preset in effect from disk; `None` unless all accounts of the game agree.
 fn read_active_preset(game: GameId) -> Option<GraphicsPreset> {
+    let mut files = config_files(game);
+    // The menu is what the player sees; the engine levels beside it only follow.
+    if files
+        .iter()
+        .any(|(file, _)| *file == ConfigFile::ValorantMenu)
+    {
+        files.retain(|(file, _)| *file == ConfigFile::ValorantMenu);
+    }
     let mut active = None;
-    for path in config_paths(game) {
-        let found = detect_preset(game, &fs::read_to_string(path).ok()?)?;
+    for (file, path) in files {
+        let found = detect_preset(file, &fs::read_to_string(path).ok()?)?;
         if active.is_some_and(|preset| preset != found) {
             return None;
         }
@@ -772,7 +815,7 @@ pub fn raise_tft_frame_cap(store: &RollbackStore) -> AppResult<ActionResult> {
             "Giới hạn FPS của TFT đã phù hợp với màn hình.".into(),
         ));
     };
-    let backup_id = patch_game_configs(game, store, &format!("FPS {target}"), |original| {
+    let backup_id = patch_game_configs(game, store, &format!("FPS {target}"), |_, original| {
         raise_frame_caps(original, target)
     })?;
     Ok(ActionResult {
@@ -784,15 +827,66 @@ pub fn raise_tft_frame_cap(store: &RollbackStore) -> AppResult<ActionResult> {
     })
 }
 
+/// Names of the config files ZapBoost may write to.
+const USER_SETTINGS: &str = "GameUserSettings.ini";
+const VALORANT_MENU_FILE: &str = "RiotUserSettings.ini";
+const LEAGUE_SETTINGS: &str = "game.cfg";
+
+const BACKUP_CATEGORY: &str = "graphics_config";
+
+fn backup_name(game: GameId, slot: usize) -> String {
+    format!("{}-{slot}.ini.bak", game.as_str())
+}
+
+/// Takes apart the key of an undo entry for a config file, e.g. `valorant:0`.
+fn parse_config_key(tweak_key: &str) -> Option<(GameId, usize)> {
+    let (owner, slot) = tweak_key.split_once(':')?;
+    let game = GameId::ALL
+        .into_iter()
+        .find(|game| game.as_str() == owner)?;
+    Some((game, slot.parse().ok()?))
+}
+
+/// The game whose config file this undo entry is about, if it is about one.
+pub fn config_owner(entry: &RollbackEntry) -> Option<GameId> {
+    (entry.category == BACKUP_CATEGORY)
+        .then(|| parse_config_key(&entry.tweak_key))?
+        .map(|(game, _)| game)
+}
+
+/// Picks the numbered backup for `path`: the one that already holds its original, or a free one.
+/// Going by position would mix files up once another account signs in and the list changes.
+/// Returns the number and whether the original is saved there.
+fn backup_slot(active: &[RollbackEntry], game: GameId, path: &str) -> (usize, bool) {
+    let slots: Vec<(usize, &str)> = active
+        .iter()
+        .filter(|entry| entry.category == BACKUP_CATEGORY)
+        .filter_map(|entry| {
+            let (owner, slot) = parse_config_key(&entry.tweak_key)?;
+            (owner == game).then_some((slot, entry.previous_value.as_str()))
+        })
+        .collect();
+    if let Some((slot, _)) = slots
+        .iter()
+        .find(|(_, known)| known.eq_ignore_ascii_case(path))
+    {
+        return (*slot, true);
+    }
+    let free = (0..)
+        .find(|slot| slots.iter().all(|(used, _)| used != slot))
+        .unwrap_or_default();
+    (free, false)
+}
+
 /// Backs up and rewrites every config file of `game`. The backup taken before the first
 /// unrestored change is kept, so undo always returns to the player's own settings.
 fn patch_game_configs(
     game: GameId,
     store: &RollbackStore,
     label: &str,
-    patch: impl Fn(&str) -> String,
+    patch: impl Fn(ConfigFile, &str) -> String,
 ) -> AppResult<Option<i64>> {
-    let targets = config_paths(game);
+    let targets = config_files(game);
     if targets.is_empty() {
         return Err(AppError::InvalidInput(format!(
             "Không tìm thấy file cấu hình của {}. Hãy mở game ít nhất 1 lần để game tạo file cấu hình.",
@@ -802,41 +896,96 @@ fn patch_game_configs(
 
     let backup_dir = app_data_dir()?.join("backups");
     fs::create_dir_all(&backup_dir)?;
-    let mut last_backup_id = None;
+    rewrite_files(game, targets, &backup_dir, store, label, patch)
+}
 
-    for (idx, path) in targets.iter().enumerate() {
-        if is_symlink(path) {
+fn rewrite_files(
+    game: GameId,
+    targets: Vec<(ConfigFile, PathBuf)>,
+    backup_dir: &Path,
+    store: &RollbackStore,
+    label: &str,
+    patch: impl Fn(ConfigFile, &str) -> String,
+) -> AppResult<Option<i64>> {
+    // Read everything first, so an unreadable file stops the change before it starts.
+    let mut changes = Vec::new();
+    for (file, path) in targets {
+        if is_symlink(&path) {
             return Err(AppError::PolicyBlocked(
                 "Refusing to modify symlinked game config file.".into(),
             ));
         }
-        let original = fs::read_to_string(path)?;
-        let tweak_key = format!("{}:{idx}", game.as_str());
-        let backup_file = backup_dir.join(format!("{}-{idx}.ini.bak", game.as_str()));
-        if !backup_file.is_file() || !store.has_active_snapshot("graphics_config", &tweak_key)? {
+        let original = fs::read_to_string(&path)?;
+        let patched = patch(file, &original);
+        changes.push((path, original, patched));
+    }
+
+    let mut last_backup_id = None;
+    for (path, original, patched) in changes {
+        let path_text = path.to_string_lossy();
+        let (slot, is_saved) = backup_slot(&store.list_active()?, game, &path_text);
+        let backup_file = backup_dir.join(backup_name(game, slot));
+        if !is_saved || !backup_file.is_file() {
             safe_atomic_write(&backup_file, &original)?;
         }
 
-        let id = store.record_snapshot(
-            "graphics_config",
-            &tweak_key,
-            &path.to_string_lossy(),
+        let snapshot = store.record_snapshot(
+            BACKUP_CATEGORY,
+            &format!("{}:{slot}", game.as_str()),
+            &path_text,
             label,
         )?;
-        safe_atomic_write(path, &patch(&original))?;
-        last_backup_id = Some(id);
+        if let Err(err) = safe_atomic_write(&path, &patched) {
+            let _ = store.cancel_snapshot(&snapshot);
+            return Err(err);
+        }
+        last_backup_id = Some(snapshot.id);
     }
     Ok(last_backup_id)
 }
 
-/// Applies a safe graphics preset to LoL/TFT (`game.cfg`) or Valorant (`GameUserSettings.ini`).
+/// Writes the saved original back to the config file at `path`. The caller ensures the game is
+/// closed, because it would overwrite the file when it exits.
+pub fn restore_config(tweak_key: &str, path: &str) -> AppResult<()> {
+    restore_file(&app_data_dir()?.join("backups"), tweak_key, path)
+}
+
+fn restore_file(backup_dir: &Path, tweak_key: &str, path: &str) -> AppResult<()> {
+    let target = PathBuf::from(path);
+    let is_config = target
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| {
+            [USER_SETTINGS, VALORANT_MENU_FILE, LEAGUE_SETTINGS]
+                .iter()
+                .any(|known| name.eq_ignore_ascii_case(known))
+        });
+    let (Some((game, slot)), true) = (parse_config_key(tweak_key), is_config) else {
+        return Err(AppError::PolicyBlocked(
+            "Undo entry does not name a known game config file.".into(),
+        ));
+    };
+    if !target.exists() {
+        // The game or the account is gone, and the change with it.
+        return Ok(());
+    }
+    if is_symlink(&target) {
+        return Err(AppError::PolicyBlocked(
+            "Refusing to modify symlinked game config file.".into(),
+        ));
+    }
+    let backup =
+        ensure_contained_no_symlink(backup_dir, &backup_dir.join(backup_name(game, slot)))?;
+    safe_atomic_write(&target, &fs::read_to_string(backup)?)
+}
+
+/// Applies a safe graphics preset to the game's own config files.
 /// Always verifies backup succeeds before atomic replacement.
 pub fn apply_graphics_preset(
     game: GameId,
     preset: GraphicsPreset,
     store: &RollbackStore,
 ) -> AppResult<ActionResult> {
-    let sections = preset_ini_sections(game, preset);
     // A 60 FPS limit would defeat the point of the low/highest-FPS presets.
     let frame_cap = (game == GameId::TeamfightTactics
         && matches!(
@@ -845,13 +994,14 @@ pub fn apply_graphics_preset(
         ))
     .then(|| raised_frame_cap(read_tft_frame_cap()))
     .flatten();
-    let last_backup_id = patch_game_configs(game, store, &format!("{preset:?}"), |original| {
-        let patched = patch_ini_sections(original, &sections);
-        match frame_cap {
-            Some(target) => raise_frame_caps(&patched, target),
-            None => patched,
-        }
-    })?;
+    let last_backup_id =
+        patch_game_configs(game, store, &format!("{preset:?}"), |file, original| {
+            let patched = patch_preset(file, preset, original);
+            match frame_cap {
+                Some(target) => raise_frame_caps(&patched, target),
+                None => patched,
+            }
+        })?;
 
     Ok(ActionResult {
         ok: true,
@@ -899,15 +1049,16 @@ pub fn set_high_perf_gpu_preference(
     let (key, _) = hkcu.create_subkey(r"Software\Microsoft\DirectX\UserGpuPreferences")?;
     let prev: String = key.get_value(&exe_str).unwrap_or_default();
     let next = "GpuPreference=2;";
-    let id = store.record_snapshot("graphics_gpu", &exe_str, &prev, next)?;
+    let snapshot = store.record_snapshot("graphics_gpu", &exe_str, &prev, next)?;
     key.set_value(&exe_str, &next)?;
+    let _ = store.close_if_original("graphics_gpu", &exe_str, next);
 
     Ok(ActionResult {
         ok: true,
         message: "Đã đặt GPU hiệu năng cao (High Performance) cho game.".into(),
         bytes_freed: None,
         files_removed: None,
-        backup_id: Some(id),
+        backup_id: Some(snapshot.id),
     })
 }
 
@@ -923,36 +1074,35 @@ pub fn set_high_perf_gpu_preference(
 mod tests {
     use super::*;
 
+    /// As TFT writes it, including settings ZapBoost has no business with.
+    const TFT_FILE: &str = "[/Script/TFTSettings.TFTUserSettings]\r\nFrameRateLimit=60.000000\r\nGraphicsSettings=(bBatterySaverMode=False,bPerformanceMode=False,bDynamicShadowsEnabled=True,PreferredFrameRateLimit=60.000000,QualitySettingPreset=1,RenderResolutionScale=100,AutomaticGraphicsMode=1,UIScale=1.190000)\r\n\r\n[ScalabilityGroups]\r\nsg.ResolutionQuality=100\r\nsg.ShadowQuality=1\r\nsg.LandscapeQuality=1\r\n";
+    const VALORANT_MENU_TEXT: &str = "[Settings]\r\nEAresFloatSettingName::MouseSensitivity=0.4\r\nEAresIntSettingName::MaterialQuality=2\r\nEAresIntSettingName::AntiAliasing=2\r\nEAresBoolSettingName::ImproveClarity=True\r\nEAresStringSettingName::SavedCrosshairProfileData={\"profiles\":[{\"name\":\"a=b\"}]}\r\n";
+
     #[test]
     fn patches_only_allowlisted_ini_keys_and_preserves_others() {
         let sample = "[General]\r\nLanguage=vi_VN\r\n\r\n[Performance]\r\nShadowQuality=3\r\nCustomUserKey=42\r\n";
-        let sections =
-            preset_ini_sections(GameId::LeagueOfLegends, GraphicsPreset::CompetitiveFps);
-        let patched = patch_ini_sections(sample, &sections);
-        assert!(patched.contains("Language=vi_VN"));
-        assert!(patched.contains("CustomUserKey=42"));
-        assert!(patched.contains("ShadowQuality=0"));
-        assert!(patched.contains("WaitForVerticalSync=0"));
-        assert!(patched.contains("EffectsQuality=1"));
+        let patched = patch_preset(ConfigFile::League, GraphicsPreset::CompetitiveFps, sample);
+        for line in [
+            "Language=vi_VN",
+            "CustomUserKey=42",
+            "ShadowQuality=0",
+            "WaitForVerticalSync=0",
+            "EffectsQuality=1",
+        ] {
+            assert!(patched.contains(line), "{line}");
+        }
     }
 
     #[test]
-    fn applies_ultra_low_settings_for_lol() {
-        let sample = "[General]\r\nLanguage=vi_VN\r\n\r\n[Performance]\r\nShadowQuality=2\r\nEffectsQuality=2\r\nEnvironmentQuality=2\r\nCharacterQuality=2\r\n";
-        let sections = preset_ini_sections(GameId::LeagueOfLegends, GraphicsPreset::UltraLow);
-        let patched = patch_ini_sections(sample, &sections);
-        assert!(patched.contains("[General]\r\nLanguage=vi_VN\r\nHideEyeCandy=1\r\n\r\n[Performance]"));
-        let (_, perf_section) = patched.split_once("[Performance]").unwrap();
-        assert!(!perf_section.contains("HideEyeCandy"));
-        assert!(perf_section.contains("ShadowQuality=0"));
-        assert!(perf_section.contains("ShadowsEnabled=0"));
-        assert!(perf_section.contains("EffectsQuality=0"));
-        assert!(perf_section.contains("EnvironmentQuality=0"));
-        assert!(perf_section.contains("CharacterQuality=0"));
-        assert!(perf_section.contains("CharacterInking=0"));
-        assert!(perf_section.contains("EnableFXAA=0"));
-        assert!(perf_section.contains("WaitForVerticalSync=0"));
-        assert!(perf_section.contains("EnableGrassSwaying=0"));
+    fn puts_league_settings_into_their_own_sections() {
+        let sample = "[General]\r\nLanguage=vi_VN\r\n\r\n[Performance]\r\nShadowQuality=2\r\n";
+        let patched = patch_preset(ConfigFile::League, GraphicsPreset::UltraLow, sample);
+        let general = read_section(&patched, "General");
+        assert_eq!(general.get("HideEyeCandy"), Some(&"1"));
+        assert_eq!(general.get("Language"), Some(&"vi_VN"));
+        let performance = read_section(&patched, "Performance");
+        assert_eq!(performance.get("HideEyeCandy"), None);
+        assert!(performance.values().all(|value| *value == "0"));
     }
 
     #[test]
@@ -966,43 +1116,160 @@ mod tests {
     fn detects_only_a_fully_applied_preset() {
         let sample =
             "[Other]\r\nsg.ShadowQuality=9\r\n\r\n[ScalabilityGroups]\r\nsg.ShadowQuality=3\r\n";
-        for game in [
-            GameId::Valorant,
-            GameId::TeamfightTactics,
-            GameId::LeagueOfLegends,
+        for file in [
+            ConfigFile::League,
+            ConfigFile::Tft,
+            ConfigFile::Valorant,
+            ConfigFile::ValorantMenu,
         ] {
-            assert_eq!(detect_preset(game, sample), None);
-            for preset in [
-                GraphicsPreset::UltraLow,
-                GraphicsPreset::CompetitiveFps,
-                GraphicsPreset::Balanced,
-                GraphicsPreset::Quality,
-            ] {
-                let sections = preset_ini_sections(game, preset);
-                let patched = patch_ini_sections(sample, &sections);
-                assert_eq!(detect_preset(game, &patched), Some(preset));
-                let edited = patched.replace("ShadowQuality=", "ShadowQuality=7");
-                assert_eq!(detect_preset(game, &edited), None);
+            assert_eq!(detect_preset(file, sample), None, "{file:?}");
+            for preset in PRESETS {
+                let patched = patch_preset(file, preset, sample);
+                // The two lowest presets share Valorant's engine levels; its menu tells them apart.
+                let expected = match (file, preset) {
+                    (ConfigFile::Valorant, GraphicsPreset::CompetitiveFps) => {
+                        GraphicsPreset::UltraLow
+                    }
+                    _ => preset,
+                };
+                assert_eq!(detect_preset(file, &patched), Some(expected), "{file:?}");
+                let again = patch_preset(file, preset, &patched);
+                assert_eq!(again, patched, "applying twice changes nothing more");
             }
         }
+
+        let patched = patch_preset(ConfigFile::League, GraphicsPreset::Balanced, sample);
+        let edited = patched.replace("EffectsQuality=2", "EffectsQuality=7");
+        assert_eq!(detect_preset(ConfigFile::League, &edited), None);
     }
 
     #[test]
-    fn detects_ultra_low_with_short_float_and_distinguishes_from_competitive() {
-        for game in [GameId::Valorant, GameId::TeamfightTactics] {
-            let ultra_sections = preset_ini_sections(game, GraphicsPreset::UltraLow);
-            let ultra_patched = patch_ini_sections("", &ultra_sections);
-            let shortened = ultra_patched.replace("75.000000", "75").replace("False", "false");
-            assert_eq!(detect_preset(game, &shortened), Some(GraphicsPreset::UltraLow));
+    fn changes_the_line_tft_takes_its_level_from() {
+        assert_eq!(
+            detect_preset(ConfigFile::Tft, TFT_FILE),
+            Some(GraphicsPreset::Balanced),
+            "what the player picked in the game"
+        );
 
-            let comp_sections = preset_ini_sections(game, GraphicsPreset::CompetitiveFps);
-            let comp_patched = patch_ini_sections("", &comp_sections);
-            assert_eq!(
-                detect_preset(game, &comp_patched),
-                Some(GraphicsPreset::CompetitiveFps)
-            );
-            assert_ne!(detect_preset(game, &ultra_patched), detect_preset(game, &comp_patched));
+        let low = patch_preset(ConfigFile::Tft, GraphicsPreset::UltraLow, TFT_FILE);
+        assert!(low.contains(
+            "GraphicsSettings=(bBatterySaverMode=False,bPerformanceMode=True,bDynamicShadowsEnabled=False,PreferredFrameRateLimit=60.000000,QualitySettingPreset=0,RenderResolutionScale=75,AutomaticGraphicsMode=1,UIScale=1.190000)\r\n"
+        ));
+        let levels = read_section(&low, "ScalabilityGroups");
+        assert_eq!(levels.get("sg.ResolutionQuality"), Some(&"75"));
+        assert_eq!(levels.get("sg.LandscapeQuality"), Some(&"0"));
+
+        // TFT drops settings that are at their default and writes numbers its own way.
+        let rewritten = low.replace("bUseVSync=False\r\n", "").replace(
+            "RenderResolutionScale=75",
+            "RenderResolutionScale=75.000000",
+        );
+        assert_eq!(
+            detect_preset(ConfigFile::Tft, &rewritten),
+            Some(GraphicsPreset::UltraLow)
+        );
+        let with_v_sync = low.replace("bUseVSync=False", "bUseVSync=True");
+        assert_eq!(detect_preset(ConfigFile::Tft, &with_v_sync), None);
+
+        // What older versions did: only the engine levels, which the game then set back.
+        let levels_only = TFT_FILE.replace("sg.ShadowQuality=1", "sg.ShadowQuality=0");
+        assert_eq!(
+            detect_preset(ConfigFile::Tft, &levels_only),
+            Some(GraphicsPreset::Balanced)
+        );
+    }
+
+    #[test]
+    fn keeps_unknown_parts_of_a_settings_line() {
+        let updates = BTreeMap::from([("Level", "0"), ("New", "True")]);
+        assert_eq!(
+            patch_struct("(Sizes=(1,2,3),Level=2,Name=\"a,b\")", &updates),
+            "(Sizes=(1,2,3),Level=0,Name=\"a,b\",New=True)"
+        );
+        assert_eq!(patch_struct("", &updates), "(Level=0,New=True)");
+    }
+
+    #[test]
+    fn changes_only_graphics_in_the_valorant_menu() {
+        let fast = patch_preset(
+            ConfigFile::ValorantMenu,
+            GraphicsPreset::CompetitiveFps,
+            VALORANT_MENU_TEXT,
+        );
+        let values = read_section(&fast, "Settings");
+        for (key, value) in [
+            ("EAresIntSettingName::MaterialQuality", "0"),
+            ("EAresIntSettingName::AntiAliasing", "0"),
+            ("EAresIntSettingName::AnisotropicFiltering", "4"),
+            ("EAresBoolSettingName::ShadowsEnabled", "False"),
+            // Not part of this preset, and not graphics.
+            ("EAresBoolSettingName::ImproveClarity", "True"),
+            ("EAresFloatSettingName::MouseSensitivity", "0.4"),
+        ] {
+            assert_eq!(values.get(key), Some(&value), "{key}");
         }
+        assert!(fast.contains("SavedCrosshairProfileData={\"profiles\":[{\"name\":\"a=b\"}]}\r\n"));
+
+        let lowest = patch_preset(ConfigFile::ValorantMenu, GraphicsPreset::UltraLow, &fast);
+        assert!(lowest.contains("EAresBoolSettingName::ImproveClarity=False\r\n"));
+        assert_eq!(
+            detect_preset(ConfigFile::ValorantMenu, &lowest),
+            Some(GraphicsPreset::UltraLow)
+        );
+    }
+
+    #[test]
+    fn restores_each_account_from_its_own_backup() {
+        let dir = std::env::temp_dir().join(format!("zapboost-config-{}", std::process::id()));
+        let backups = dir.join("backups");
+        fs::create_dir_all(&backups).expect("test dir");
+        let account = |name: &str, text: &str| {
+            let path = dir.join(name).join(VALORANT_MENU_FILE);
+            fs::create_dir_all(path.parent().expect("parent")).expect("account dir");
+            fs::write(&path, text).expect("settings");
+            path
+        };
+        let store = RollbackStore::open_in_memory().expect("in-memory db");
+        let apply = |paths: &[&PathBuf], label: &str| {
+            let targets = paths
+                .iter()
+                .map(|path| (ConfigFile::ValorantMenu, path.to_path_buf()))
+                .collect();
+            rewrite_files(
+                GameId::Valorant,
+                targets,
+                &backups,
+                &store,
+                label,
+                |_, _| label.to_string(),
+            )
+            .expect("applied");
+        };
+
+        let main = account("bbb", "main");
+        apply(&[&main], "first");
+        // A second account signs in and sorts before the first one.
+        let second = account("aaa", "second");
+        apply(&[&second, &main], "again");
+        assert_eq!(fs::read_to_string(&main).expect("read"), "again");
+
+        let entries = store.list_active().expect("list");
+        assert_eq!(entries.len(), 2, "one per file");
+        for entry in &entries {
+            restore_file(&backups, &entry.tweak_key, &entry.previous_value).expect("restored");
+        }
+        assert_eq!(fs::read_to_string(&main).expect("read"), "main");
+        assert_eq!(fs::read_to_string(&second).expect("read"), "second");
+
+        // Nothing is left to undo once the account folder is gone.
+        fs::remove_dir_all(dir.join("aaa")).expect("removed");
+        for entry in &entries {
+            restore_file(&backups, &entry.tweak_key, &entry.previous_value).expect("no error");
+        }
+        let elsewhere = dir.join("win.ini").to_string_lossy().into_owned();
+        assert!(restore_file(&backups, "valorant:0", &elsewhere).is_err());
+        assert!(restore_file(&backups, "valorant:x", &main.to_string_lossy()).is_err());
+        fs::remove_dir_all(&dir).expect("cleanup");
     }
 
     #[test]
@@ -1029,27 +1296,5 @@ mod tests {
         assert_eq!(raised_cap_for(Some(120), 144), None);
         assert_eq!(raised_cap_for(Some(0), 144), None);
         assert_eq!(raised_cap_for(None, 144), None);
-    }
-
-    #[test]
-    fn patches_standalone_tft_scalability_without_touching_tft_settings() {
-        let sample = "[/Script/TFTSettings.TFTUserSettings]\r\nFrameRateLimit=60.000000\r\n\r\n[ScalabilityGroups]\r\nsg.ShadowQuality=2\r\nsg.EffectsQuality=2\r\n";
-        let sections =
-            preset_ini_sections(GameId::TeamfightTactics, GraphicsPreset::CompetitiveFps);
-        let patched = patch_ini_sections(sample, &sections);
-        assert!(patched.contains("FrameRateLimit=60.000000"));
-        assert!(patched.contains("sg.ShadowQuality=0"));
-        assert!(patched.contains("sg.EffectsQuality=0"));
-        assert!(patched.contains("sg.GlobalIlluminationQuality=0"));
-        assert!(patched.contains("sg.TextureQuality=1"));
-        assert!(patched.contains("bUseVSync=False"));
-
-        let ultra_sections =
-            preset_ini_sections(GameId::TeamfightTactics, GraphicsPreset::UltraLow);
-        let ultra_patched = patch_ini_sections(sample, &ultra_sections);
-        assert!(ultra_patched.contains("FrameRateLimit=60.000000"));
-        assert!(ultra_patched.contains("sg.ResolutionQuality=75.000000"));
-        assert!(ultra_patched.contains("sg.TextureQuality=0"));
-        assert!(ultra_patched.contains("bUseVSync=False"));
     }
 }

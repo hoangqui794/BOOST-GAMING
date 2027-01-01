@@ -16,6 +16,13 @@ const QOS_ROOT_PATH: &str = r"SOFTWARE\Policies\Microsoft\Windows\QoS";
 const QOS_POLICY_VALORANT: &str = "RiotBoost_Valorant";
 const QOS_POLICY_LEAGUE: &str = "RiotBoost_League";
 const QOS_POLICY_TFT: &str = "RiotBoost_TFT";
+/// By default Windows marks packets only on the network of a company domain, which would leave QoS
+/// without effect on a home PC. This value widens it to every network and is read at startup.
+const QOS_SCOPE_PATH: &str = r"SYSTEM\CurrentControlSet\Services\Tcpip\QoS";
+const QOS_SCOPE_VALUE: &str = "Do not use NLA";
+const QOS_EVERY_NETWORK: &str = "1";
+/// Stored in place of a registry value that did not exist.
+const MISSING: &str = "missing";
 const MULTIMEDIA_PROFILE_PATH: &str =
     r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile";
 const TCPIP_INTERFACES_PATH: &str =
@@ -189,9 +196,44 @@ fn read_static_dns() -> Option<Vec<String>> {
 }
 
 #[cfg(windows)]
+fn qos_covers_every_network() -> bool {
+    RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey_with_flags(QOS_SCOPE_PATH, KEY_READ)
+        .is_ok_and(|key| {
+            // Windows documents text, but some guides have people create a number.
+            key.get_value::<String, _>(QOS_SCOPE_VALUE)
+                .is_ok_and(|value| value.trim() == QOS_EVERY_NETWORK)
+                || key
+                    .get_value::<u32, _>(QOS_SCOPE_VALUE)
+                    .is_ok_and(|value| value == 1)
+        })
+}
+
+/// Whether QoS was switched on after Windows last started.
+pub fn qos_waits_for_restart(store: &RollbackStore) -> bool {
+    let started_at = i64::try_from(sysinfo::System::boot_time()).unwrap_or(0);
+    store.list_active().is_ok_and(|entries| {
+        entries.iter().any(|entry| {
+            entry.category == "network_qos_scope" && entry.created_at_unix > started_at
+        })
+    })
+}
+
+/// Returns settings to the values they had before ZapBoost changed them.
+fn undo_recorded(store: &RollbackStore, categories: &[&str]) -> AppResult<()> {
+    for entry in store.list_active()? {
+        if categories.contains(&entry.category.as_str()) {
+            crate::undo::restore_entry(&entry)?;
+            store.mark_restored(entry.id)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
 pub fn read_network_tweaks_status() -> NetworkTweaksStatus {
     let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
-    let qos_enabled = hklm
+    let has_qos_rules = hklm
         .open_subkey_with_flags(format!(r"{QOS_ROOT_PATH}\{QOS_POLICY_VALORANT}"), KEY_READ)
         .is_ok()
         && hklm
@@ -233,8 +275,12 @@ pub fn read_network_tweaks_status() -> NetworkTweaksStatus {
         },
     };
 
+    let covers_every_network = qos_covers_every_network();
     NetworkTweaksStatus {
-        qos_enabled,
+        qos_enabled: has_qos_rules && covers_every_network,
+        qos_partial: has_qos_rules && !covers_every_network,
+        // Only the undo history knows; the caller fills it in.
+        qos_needs_restart: false,
         throttling_disabled,
         tcp_nodelay_interfaces,
         active_dns,
@@ -290,15 +336,35 @@ pub fn set_game_qos_policy(enabled: bool, store: &RollbackStore) -> AppResult<Ac
             QOS_POLICY_TFT,
             crate::models::GameId::TeamfightTactics.process_name(),
         )?;
-        let id = store.record_snapshot("network_qos", "riot_dscp_46", "absent", "enabled")?;
+        let snapshot = store.record_snapshot("network_qos", "riot_dscp_46", "absent", "enabled")?;
+        if !qos_covers_every_network() {
+            let (scope, _) = hklm.create_subkey(QOS_SCOPE_PATH)?;
+            let previous = scope
+                .get_value::<String, _>(QOS_SCOPE_VALUE)
+                .unwrap_or_else(|_| MISSING.into());
+            store.record_snapshot(
+                "network_qos_scope",
+                QOS_SCOPE_VALUE,
+                &previous,
+                QOS_EVERY_NETWORK,
+            )?;
+            scope.set_value(QOS_SCOPE_VALUE, &QOS_EVERY_NETWORK)?;
+        }
         Ok(ActionResult {
             ok: true,
-            message: "Đã bật QoS DSCP 46 ưu tiên gói tin Valorant, TFT & LoL.".into(),
+            message: if qos_waits_for_restart(store) {
+                "Đã bật ưu tiên gói tin cho Valorant, TFT & LoL. Khởi động lại máy để có hiệu lực."
+                    .into()
+            } else {
+                "Đã bật ưu tiên gói tin cho Valorant, TFT & LoL.".into()
+            },
             bytes_freed: None,
             files_removed: None,
-            backup_id: Some(id),
+            backup_id: Some(snapshot.id),
         })
     } else {
+        undo_recorded(store, &["network_qos", "network_qos_scope"])?;
+        // Rules from a version that kept no record.
         remove_game_qos_policy_raw()?;
         let _ = store.log_event("QOS_REMOVED", "Removed ZapBoost DSCP 46 policies");
         Ok(ActionResult {
@@ -340,6 +406,33 @@ pub fn remove_game_qos_policy_raw() -> AppResult<()> {
     Err(AppError::UnsupportedPlatform)
 }
 
+#[cfg(windows)]
+pub fn restore_qos_scope_raw(previous: &str) -> AppResult<()> {
+    if !is_elevated() {
+        return Err(AppError::ElevationRequired);
+    }
+    let Ok(scope) = RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey_with_flags(QOS_SCOPE_PATH, KEY_READ | KEY_WRITE)
+    else {
+        return Ok(());
+    };
+    if previous == MISSING {
+        if let Err(err) = scope.delete_value(QOS_SCOPE_VALUE) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                return Err(AppError::Io(err.kind().to_string()));
+            }
+        }
+    } else {
+        scope.set_value(QOS_SCOPE_VALUE, &previous)?;
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn restore_qos_scope_raw(_previous: &str) -> AppResult<()> {
+    Err(AppError::UnsupportedPlatform)
+}
+
 /// Applies or reverts `NetworkThrottlingIndex` and per-interface `TCPNoDelay`/`TcpAckFrequency`.
 /// Requires Administrator privileges and snapshots every modified key for exact rollback.
 #[cfg(windows)]
@@ -356,15 +449,16 @@ pub fn set_network_low_latency_tweaks(
     let prev_throttle = mm_key
         .get_value::<u32, _>("NetworkThrottlingIndex")
         .map(|v| v.to_string())
-        .unwrap_or_else(|_| "missing".into());
+        .unwrap_or_else(|_| MISSING.into());
     let next_throttle: u32 = if enabled { 0xFFFF_FFFF } else { 10 };
     let last_backup_id = if enabled {
-        Some(store.record_snapshot(
+        let snapshot = store.record_snapshot(
             "network_throttling",
             "NetworkThrottlingIndex",
             &prev_throttle,
             &next_throttle.to_string(),
-        )?)
+        )?;
+        Some(snapshot.id)
     } else {
         None
     };
@@ -387,11 +481,11 @@ pub fn set_network_low_latency_tweaks(
                 let prev_nodelay = if_key
                     .get_value::<u32, _>("TCPNoDelay")
                     .map(|v| v.to_string())
-                    .unwrap_or_else(|_| "missing".into());
+                    .unwrap_or_else(|_| MISSING.into());
                 let prev_ack = if_key
                     .get_value::<u32, _>("TcpAckFrequency")
                     .map(|v| v.to_string())
-                    .unwrap_or_else(|_| "missing".into());
+                    .unwrap_or_else(|_| MISSING.into());
                 let _ = store.record_snapshot(
                     "network_tcp",
                     &sub_name,
@@ -407,6 +501,10 @@ pub fn set_network_low_latency_tweaks(
             }
             updated_ifaces += 1;
         }
+    }
+    if !enabled {
+        // Windows' defaults are in place now; values the player had before take precedence.
+        undo_recorded(store, &["network_throttling", "network_tcp"])?;
     }
 
     Ok(ActionResult {
@@ -441,7 +539,7 @@ pub fn restore_network_throttling_raw(prev: &str) -> AppResult<()> {
     }
     let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
     let mm_key = hklm.open_subkey_with_flags(MULTIMEDIA_PROFILE_PATH, KEY_WRITE)?;
-    if prev == "missing" {
+    if prev == MISSING {
         if let Err(err) = mm_key.delete_value("NetworkThrottlingIndex") {
             if err.kind() != std::io::ErrorKind::NotFound {
                 return Err(AppError::Io(err.kind().to_string()));
@@ -473,10 +571,15 @@ pub fn restore_tcp_interface_raw(guid: &str, prev: &str) -> AppResult<()> {
     };
     let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
     let if_key =
-        hklm.open_subkey_with_flags(format!(r"{TCPIP_INTERFACES_PATH}\{guid}"), KEY_WRITE)?;
+        match hklm.open_subkey_with_flags(format!(r"{TCPIP_INTERFACES_PATH}\{guid}"), KEY_WRITE) {
+            Ok(key) => key,
+            // The network card is gone, and the change with it.
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(err) => return Err(err.into()),
+        };
 
     for (val_name, stored) in [("TCPNoDelay", prev_nodelay), ("TcpAckFrequency", prev_ack)] {
-        if stored == "missing" {
+        if stored == MISSING {
             if let Err(err) = if_key.delete_value(val_name) {
                 if err.kind() != std::io::ErrorKind::NotFound {
                     return Err(AppError::Io(err.kind().to_string()));
@@ -561,8 +664,8 @@ pub fn apply_dns_preset(preset: DnsPreset, store: &RollbackStore) -> AppResult<A
         }
         let name_arg = format!("name={adapter}");
         let previous = read_adapter_dns(adapter).join(",");
-        let id = store.record_snapshot("network_dns", adapter, &previous, preset.label())?;
-        last_backup = Some(id);
+        let snapshot = store.record_snapshot("network_dns", adapter, &previous, preset.label())?;
+        last_backup = Some(snapshot.id);
 
         match preset.servers() {
             None => {
@@ -578,7 +681,7 @@ pub fn apply_dns_preset(preset: DnsPreset, store: &RollbackStore) -> AppResult<A
                     ],
                 )?;
                 if !out.status.success() {
-                    let _ = store.mark_restored(id);
+                    let _ = store.cancel_snapshot(&snapshot);
                     return Err(AppError::Command(format!(
                         "Failed to reset DNS on adapter '{adapter}'."
                     )));
@@ -586,11 +689,16 @@ pub fn apply_dns_preset(preset: DnsPreset, store: &RollbackStore) -> AppResult<A
             }
             Some((primary, secondary)) => {
                 if let Err(err) = set_static_dns(adapter, &[primary.into(), secondary.into()]) {
-                    let _ = store.mark_restored(id);
+                    let _ = store.cancel_snapshot(&snapshot);
                     return Err(err);
                 }
             }
         }
+        let current = preset
+            .servers()
+            .map(|(primary, secondary)| format!("{primary},{secondary}"))
+            .unwrap_or_default();
+        let _ = store.close_if_original("network_dns", adapter, &current);
         applied += 1;
     }
 
@@ -753,10 +861,10 @@ pub fn network_preview_changes() -> Vec<PreviewChange> {
         },
         PreviewChange {
             category: "QoS".into(),
-            target: r"HKLM\SOFTWARE\Policies\Microsoft\Windows\QoS".into(),
-            action:
-                "Ưu tiên gói tin DSCP 46 cho Valorant, TFT & LoL (TFTClient-Win64-Shipping.exe)"
-                    .into(),
+            target: r#"HKLM\SOFTWARE\Policies\Microsoft\Windows\QoS & Tcpip\QoS "Do not use NLA" = 1"#
+                .into(),
+            action: "Ưu tiên gói tin DSCP 46 cho Valorant, TFT & LoL trên mọi mạng, có hiệu lực sau khi khởi động lại máy"
+                .into(),
             requires_admin: true,
             vanguard_safe: true,
             reversible: true,

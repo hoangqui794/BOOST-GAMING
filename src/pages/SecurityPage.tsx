@@ -10,13 +10,13 @@ interface SecurityPageProps {
 }
 
 const SECURITY_PILLARS = [
-  'Scoped unsafe Rust (#![deny(unsafe_code)]) — chỉ gọi Win32 trong 4 module cô lập (ram.rs, cleaner.rs, elevation.rs & fps.rs)',
+  'Scoped unsafe Rust (#![deny(unsafe_code)]) — chỉ gọi Win32 trong 6 module cô lập (ram.rs, cleaner.rs, elevation.rs, fps.rs, gpu.rs & threads.rs)',
   'Capabilities tối thiểu — không cấp quyền shell, fs, http cho frontend',
   'Strict CSP (connect-src none, freezePrototype: true) chống XSS/rò rỉ dữ liệu',
   'Gọi trực tiếp System32 bằng path tuyệt đối + mảng tham số (zero command injection)',
   'Kiểm tra path containment + chặn symlink/junction khi dọn rác & backup config',
   'SQLite parameterized queries 100% — chống SQL injection & lưu audit log cục bộ',
-  'Allow-list cứng SafeServiceId (services.rs) — khóa chặt không chạm Vanguard/OS',
+  'Allow-list cứng SafeServiceId (services.rs) — khóa chặt không chạm anti-cheat/OS',
   'Cập nhật tự động ký số Ed25519 (tauri-plugin-updater) qua GitHub Releases',
 ];
 
@@ -56,6 +56,7 @@ export function SecurityPage({ snapshots, whitelist, onRestoreAll }: SecurityPag
         note={
           <>
             Danh sách khóa cứng trong <Code>whitelist.rs</Code>, giao diện không thể sửa hay bỏ qua.
+            Dấu * nghĩa là mọi tên bắt đầu như vậy.
           </>
         }
       >

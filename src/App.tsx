@@ -95,6 +95,7 @@ let nextToastId = 1;
 const ADMIN_CATEGORIES = new Set([
   'network_dns',
   'network_qos',
+  'network_qos_scope',
   'network_throttling',
   'network_tcp',
   'service',

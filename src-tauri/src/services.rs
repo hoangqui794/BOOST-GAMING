@@ -99,10 +99,10 @@ pub fn set_safe_service_running(
     }
 
     if !running {
-        let backup_id = store.record_snapshot(category, id.service_name(), "running", "stopped")?;
+        let snapshot = store.record_snapshot(category, id.service_name(), "running", "stopped")?;
         let out = run_system_binary(SystemBinary::Sc, &["stop", id.service_name()])?;
         if !out.status.success() {
-            let _ = store.mark_restored(backup_id);
+            let _ = store.cancel_snapshot(&snapshot);
             return Err(AppError::Command(format!(
                 "Không thể tạm dừng service {} (mã lỗi {:?}).",
                 id.service_name(),
@@ -117,7 +117,7 @@ pub fn set_safe_service_running(
             ),
             bytes_freed: None,
             files_removed: None,
-            backup_id: Some(backup_id),
+            backup_id: Some(snapshot.id),
         })
     } else {
         let out = run_system_binary(SystemBinary::Sc, &["start", id.service_name()])?;
@@ -129,6 +129,7 @@ pub fn set_safe_service_running(
             )));
         }
         let _ = store.log_event("SERVICE_STARTED", id.service_name());
+        let _ = store.close_if_original(category, id.service_name(), "running");
         Ok(ActionResult {
             ok: true,
             message: format!("Đã bật lại {}.", id.display_name()),

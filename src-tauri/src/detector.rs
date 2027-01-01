@@ -6,7 +6,7 @@ use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 use crate::error::{AppError, AppResult};
 use crate::games::{is_inside, WatchedGame};
 use crate::models::{DetectedGame, GameId, ProcessSummary};
-use crate::security::is_safe_process_name;
+use crate::security::{is_safe_process_name, run_system_binary, SystemBinary};
 use crate::whitelist::{is_gpu_accel_hint, is_protected_process};
 
 pub struct MonitorSnapshot {
@@ -47,6 +47,13 @@ fn is_helper_process(lower_name: &str) -> bool {
     ]
     .iter()
     .any(|part| lower_name.contains(part))
+}
+
+/// Uses `taskkill` by its full path. `Process::kill` looks it up by name, which Windows answers
+/// from the program's own folder first.
+fn end_process(pid: u32) -> bool {
+    run_system_binary(SystemBinary::TaskKill, &["/F", "/PID", &pid.to_string()])
+        .is_ok_and(|output| output.status.success())
 }
 
 struct RunningProcess<'a> {
@@ -316,7 +323,7 @@ impl ProcessMonitor {
                 if is_protected_process(&name) {
                     continue;
                 }
-                if proc_info.kill() {
+                if end_process(pid.as_u32()) {
                     killed += 1;
                 }
             }

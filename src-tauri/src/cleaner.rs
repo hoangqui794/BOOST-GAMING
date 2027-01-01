@@ -5,6 +5,7 @@ use std::time::{Duration, SystemTime};
 
 use crate::detector::ProcessMonitor;
 use crate::error::{AppError, AppResult};
+use crate::graphics;
 use crate::models::{CleanupSummary, CleanupTarget, JunkCategoryReport, StartupAppEntry};
 use crate::rollback::RollbackStore;
 
@@ -48,11 +49,10 @@ fn target_directories(target: CleanupTarget) -> Vec<PathBuf> {
             dirs
         }
         CleanupTarget::RiotLogs => {
-            let mut dirs = vec![
-                PathBuf::from(r"C:\Riot Games\League of Legends\Logs"),
-                PathBuf::from(r"D:\Riot Games\League of Legends\Logs"),
-                PathBuf::from(r"E:\Riot Games\League of Legends\Logs"),
-            ];
+            let mut dirs: Vec<PathBuf> = graphics::league_root()
+                .map(|root| root.join("Logs"))
+                .into_iter()
+                .collect();
             if let Some(lad) = local_app_data {
                 dirs.push(lad.join(r"Riot Games\Riot Client\Logs"));
                 dirs.push(lad.join(r"VALORANT\Saved\Logs"));

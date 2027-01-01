@@ -9,6 +9,7 @@ pub mod elevation;
 pub mod error;
 pub mod fps;
 pub mod games;
+pub mod gpu;
 pub mod graphics;
 mod legacy;
 pub mod models;
@@ -19,9 +20,10 @@ pub mod ram;
 pub mod rollback;
 pub mod security;
 pub mod services;
+pub mod threads;
+pub mod undo;
 pub mod whitelist;
 
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use tauri::menu::{Menu, MenuItem};
@@ -151,8 +153,11 @@ fn probe_single_ping(preset: DnsPreset) -> LivePingPoint {
 }
 
 #[tauri::command(async)]
-fn get_network_tweaks_status() -> NetworkTweaksStatus {
-    network::read_network_tweaks_status()
+fn get_network_tweaks_status(state: State<'_, AppState>) -> NetworkTweaksStatus {
+    let mut status = network::read_network_tweaks_status();
+    status.qos_needs_restart =
+        status.qos_enabled && network::qos_waits_for_restart(&state.rollback);
+    status
 }
 
 #[tauri::command(async)]
@@ -295,124 +300,49 @@ fn get_rollback_entries(state: State<'_, AppState>) -> AppResult<Vec<RollbackEnt
     state.rollback.list_active()
 }
 
+/// Says how undoing everything went, including what has to wait.
+fn restore_message(restored: usize, failed: usize, waiting: &[&str]) -> String {
+    let mut message = format!("Đã khôi phục {restored} thay đổi về trạng thái trước đó.");
+    if !waiting.is_empty() {
+        message.push_str(&format!(
+            " Chưa trả lại đồ họa {} vì game đang mở, hãy thoát game rồi bấm lại.",
+            waiting.join(", ")
+        ));
+    }
+    if failed > 0 {
+        message.push_str(&format!(
+            " Còn {failed} thay đổi chưa khôi phục được, bạn thử lại sau."
+        ));
+    }
+    message
+}
+
 #[tauri::command(async)]
 fn restore_all_snapshots(state: State<'_, AppState>) -> AppResult<ActionResult> {
-    let entries = state.rollback.list_active()?;
-    let mut restored = 0usize;
+    let (mut restored, mut failed) = (0usize, 0usize);
+    let mut waiting: Vec<&str> = Vec::new();
 
-    for entry in entries {
-        match entry.category.as_str() {
-            "power" | "auto_power" => {
-                if optimizer::restore_power_plan_guid(&entry.previous_value).is_ok() {
-                    state.rollback.mark_restored(entry.id)?;
-                    restored += 1;
+    for entry in state.rollback.list_active()? {
+        // A running game writes its config file again on exit, which would lose the undo.
+        if let Some(game) = graphics::config_owner(&entry) {
+            if state.monitor.is_game_running(game)? {
+                if !waiting.contains(&game.display_name()) {
+                    waiting.push(game.display_name());
                 }
+                continue;
             }
-            "windows" | "auto_windows" if entry.tweak_key == "game_mode" => {
-                if let Ok(val) = entry.previous_value.parse::<u32>() {
-                    if optimizer::restore_game_mode_raw(val != 0).is_ok() {
-                        state.rollback.mark_restored(entry.id)?;
-                        restored += 1;
-                    }
-                }
-            }
-            "windows" | "auto_windows" if entry.tweak_key == "transparency" => {
-                if let Ok(val) = entry.previous_value.parse::<u32>() {
-                    if optimizer::restore_transparency_raw(val != 0).is_ok() {
-                        state.rollback.mark_restored(entry.id)?;
-                        restored += 1;
-                    }
-                }
-            }
-            "network_dns" => {
-                if network::restore_adapter_dns(&entry.tweak_key, &entry.previous_value).is_ok() {
-                    state.rollback.mark_restored(entry.id)?;
-                    restored += 1;
-                }
-            }
-            "network_qos" => {
-                if network::remove_game_qos_policy_raw().is_ok() {
-                    state.rollback.mark_restored(entry.id)?;
-                    restored += 1;
-                }
-            }
-            "network_throttling" => {
-                if network::restore_network_throttling_raw(&entry.previous_value).is_ok() {
-                    state.rollback.mark_restored(entry.id)?;
-                    restored += 1;
-                }
-            }
-            "network_tcp" => {
-                if network::restore_tcp_interface_raw(&entry.tweak_key, &entry.previous_value)
-                    .is_ok()
-                {
-                    state.rollback.mark_restored(entry.id)?;
-                    restored += 1;
-                }
-            }
-            "service" | "auto_service" => {
-                if services::restore_safe_service_raw(&entry.tweak_key, &entry.previous_value)
-                    .is_ok()
-                {
-                    state.rollback.mark_restored(entry.id)?;
-                    restored += 1;
-                }
-            }
-            "graphics_gpu" => {
-                if graphics::restore_gpu_preference_raw(&entry.tweak_key, &entry.previous_value)
-                    .is_ok()
-                {
-                    state.rollback.mark_restored(entry.id)?;
-                    restored += 1;
-                }
-            }
-            "graphics_config" => {
-                if let Some((game_key, idx_str)) = entry.tweak_key.split_once(':') {
-                    if matches!(
-                        game_key,
-                        "valorant" | "league_of_legends" | "teamfight_tactics"
-                    ) && idx_str.chars().all(|c| c.is_ascii_digit())
-                    {
-                        if let Ok(base_dir) = app_data_dir() {
-                            let backup_dir = base_dir.join("backups");
-                            let backup_file =
-                                backup_dir.join(format!("{game_key}-{idx_str}.ini.bak"));
-                            let target = PathBuf::from(&entry.previous_value);
-                            let target_name_ok = target
-                                .file_name()
-                                .and_then(|n| n.to_str())
-                                .is_some_and(|n| {
-                                    n.eq_ignore_ascii_case("game.cfg")
-                                        || n.eq_ignore_ascii_case("GameUserSettings.ini")
-                                });
-                            let target_not_symlink = std::fs::symlink_metadata(&target)
-                                .map(|m| !m.file_type().is_symlink())
-                                .unwrap_or(false);
-                            if target_name_ok
-                                && target_not_symlink
-                                && backup_file.is_file()
-                                && target.is_file()
-                                && security::ensure_contained_no_symlink(&backup_dir, &backup_file)
-                                    .is_ok()
-                            {
-                                if let Ok(content) = std::fs::read_to_string(&backup_file) {
-                                    if security::safe_atomic_write(&target, &content).is_ok() {
-                                        state.rollback.mark_restored(entry.id)?;
-                                        restored += 1;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            _ => {}
+        }
+        if undo::restore_entry(&entry).is_ok() {
+            state.rollback.mark_restored(entry.id)?;
+            restored += 1;
+        } else {
+            failed += 1;
         }
     }
 
     Ok(ActionResult {
-        ok: true,
-        message: format!("Đã khôi phục {restored} thay đổi về trạng thái trước đó."),
+        ok: failed == 0 && waiting.is_empty(),
+        message: restore_message(restored, failed, &waiting),
         bytes_freed: None,
         files_removed: None,
         backup_id: None,
@@ -632,4 +562,20 @@ pub fn run() {
                 automation::restore_auto_snapshots(&state.rollback);
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::restore_message;
+
+    #[test]
+    fn says_what_could_not_be_undone() {
+        assert_eq!(
+            restore_message(3, 0, &[]),
+            "Đã khôi phục 3 thay đổi về trạng thái trước đó."
+        );
+        let partly = restore_message(1, 2, &["Valorant", "TFT"]);
+        assert!(partly.contains("Valorant, TFT vì game đang mở"));
+        assert!(partly.ends_with("Còn 2 thay đổi chưa khôi phục được, bạn thử lại sau."));
+    }
 }

@@ -8,6 +8,14 @@ use crate::error::{AppError, AppResult};
 use crate::models::RollbackEntry;
 use crate::perf::{find_bottleneck, Bottleneck, PerfSession};
 
+/// A recorded original value, handed back so that a change which then fails can be withdrawn.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Snapshot {
+    pub id: i64,
+    /// What an earlier change had applied, when this setting was recorded before.
+    earlier: Option<String>,
+}
+
 /// Thread-safe SQLite store for atomic rollback snapshots and transparent local audit logs.
 /// Every query strictly uses bound parameters (`params![]`) to prevent SQL injection.
 pub struct RollbackStore {
@@ -76,8 +84,8 @@ impl RollbackStore {
                  fps_seen INTEGER
              );",
         )?;
-        // Added in v0.7.0; older databases lack these columns.
-        for column in ["fps_avg", "fps_low"] {
+        // Added in v0.7.0 and later; older databases lack these columns.
+        for column in ["fps_avg", "fps_low", "cpu_thread_avg"] {
             let exists: bool = conn.query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('perf_sessions') WHERE name = ?1)",
                 params![column],
@@ -89,6 +97,20 @@ impl RollbackStore {
                 ))?;
             }
         }
+        // Up to v0.7.0 every change added an entry of its own. Keep the oldest one, which holds
+        // the original value, and let it show what was applied last.
+        conn.execute_batch(
+            "UPDATE rollback_entries AS kept SET applied_value = (
+                 SELECT latest.applied_value FROM rollback_entries AS latest
+                 WHERE latest.active = 1 AND latest.category = kept.category
+                     AND latest.tweak_key = kept.tweak_key
+                 ORDER BY latest.id DESC LIMIT 1)
+             WHERE kept.active = 1;
+             UPDATE rollback_entries SET active = 0
+             WHERE active = 1 AND id NOT IN (
+                 SELECT MIN(id) FROM rollback_entries
+                 WHERE active = 1 GROUP BY category, tweak_key);",
+        )?;
         Ok(())
     }
 
@@ -99,23 +121,49 @@ impl RollbackStore {
             .unwrap_or(0)
     }
 
-    /// Records the original value BEFORE a tweak is applied.
-    /// Returns the snapshot ID so it can be restored deterministically later.
+    /// Records the original value BEFORE a tweak is applied. A setting that is changed several
+    /// times keeps one entry with its first value, so undo always returns to the player's own.
     pub fn record_snapshot(
         &self,
         category: &str,
         tweak_key: &str,
         previous_value: &str,
         applied_value: &str,
-    ) -> AppResult<i64> {
+    ) -> AppResult<Snapshot> {
         let conn = self.conn.lock().map_err(|_| AppError::StateLock)?;
         let now = Self::now_unix();
-        conn.execute(
-            "INSERT INTO rollback_entries (category, tweak_key, previous_value, applied_value, created_at_unix, active)
-             VALUES (?1, ?2, ?3, ?4, ?5, 1)",
-            params![category, tweak_key, previous_value, applied_value, now],
-        )?;
-        let id = conn.last_insert_rowid();
+        let recorded: Option<(i64, String)> = conn
+            .query_row(
+                "SELECT id, applied_value FROM rollback_entries
+                 WHERE active = 1 AND category = ?1 AND tweak_key = ?2",
+                params![category, tweak_key],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let snapshot = match recorded {
+            Some((id, earlier)) => {
+                conn.execute(
+                    "UPDATE rollback_entries SET applied_value = ?2, created_at_unix = ?3
+                     WHERE id = ?1",
+                    params![id, applied_value, now],
+                )?;
+                Snapshot {
+                    id,
+                    earlier: Some(earlier),
+                }
+            }
+            None => {
+                conn.execute(
+                    "INSERT INTO rollback_entries (category, tweak_key, previous_value, applied_value, created_at_unix, active)
+                     VALUES (?1, ?2, ?3, ?4, ?5, 1)",
+                    params![category, tweak_key, previous_value, applied_value, now],
+                )?;
+                Snapshot {
+                    id: conn.last_insert_rowid(),
+                    earlier: None,
+                }
+            }
+        };
         conn.execute(
             "INSERT INTO audit_logs (event_type, detail, created_at_unix) VALUES (?1, ?2, ?3)",
             params![
@@ -124,7 +172,39 @@ impl RollbackStore {
                 now
             ],
         )?;
-        Ok(id)
+        Ok(snapshot)
+    }
+
+    /// Withdraws a snapshot because the change it was taken for did not go through.
+    pub fn cancel_snapshot(&self, snapshot: &Snapshot) -> AppResult<()> {
+        let conn = self.conn.lock().map_err(|_| AppError::StateLock)?;
+        match &snapshot.earlier {
+            Some(applied) => conn.execute(
+                "UPDATE rollback_entries SET applied_value = ?2 WHERE id = ?1",
+                params![snapshot.id, applied],
+            )?,
+            None => conn.execute(
+                "UPDATE rollback_entries SET active = 0 WHERE id = ?1",
+                params![snapshot.id],
+            )?,
+        };
+        Ok(())
+    }
+
+    /// Drops a setting from the active changes once it is back at its original value.
+    pub fn close_if_original(
+        &self,
+        category: &str,
+        tweak_key: &str,
+        current: &str,
+    ) -> AppResult<()> {
+        let conn = self.conn.lock().map_err(|_| AppError::StateLock)?;
+        conn.execute(
+            "UPDATE rollback_entries SET active = 0
+             WHERE active = 1 AND category = ?1 AND tweak_key = ?2 AND previous_value = ?3",
+            params![category, tweak_key, current],
+        )?;
+        Ok(())
     }
 
     pub fn list_active(&self) -> AppResult<Vec<RollbackEntry>> {
@@ -153,25 +233,14 @@ impl RollbackStore {
         Ok(items)
     }
 
-    /// True when an unrestored snapshot already protects this value, so the first backup must stay.
-    pub fn has_active_snapshot(&self, category: &str, tweak_key: &str) -> AppResult<bool> {
-        let conn = self.conn.lock().map_err(|_| AppError::StateLock)?;
-        Ok(conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM rollback_entries
-             WHERE active = 1 AND category = ?1 AND tweak_key = ?2)",
-            params![category, tweak_key],
-            |row| row.get(0),
-        )?)
-    }
-
     pub fn insert_perf_session(&self, s: &PerfSession) -> AppResult<i64> {
         let conn = self.conn.lock().map_err(|_| AppError::StateLock)?;
         conn.execute(
             "INSERT INTO perf_sessions (game, started_at_unix, duration_secs, cpu_avg,
                  ram_free_min_mb, gpu_avg, gpu_temp_max, gpu_power_limit_w, gpu_power_max_w,
                  power_limited_share, heat_limited_share, fps_cap, fps_cap_low, fps_seen,
-                 fps_avg, fps_low)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+                 fps_avg, fps_low, cpu_thread_avg)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
             params![
                 s.game,
                 s.started_at_unix,
@@ -189,6 +258,7 @@ impl RollbackStore {
                 s.fps_seen,
                 s.fps_avg,
                 s.fps_low,
+                s.cpu_thread_avg,
             ],
         )?;
         Ok(conn.last_insert_rowid())
@@ -200,7 +270,8 @@ impl RollbackStore {
         let mut stmt = conn.prepare(
             "SELECT id, game, started_at_unix, duration_secs, cpu_avg, ram_free_min_mb, gpu_avg,
                  gpu_temp_max, gpu_power_limit_w, gpu_power_max_w, power_limited_share,
-                 heat_limited_share, fps_cap, fps_cap_low, fps_seen, fps_avg, fps_low
+                 heat_limited_share, fps_cap, fps_cap_low, fps_seen, fps_avg, fps_low,
+                 cpu_thread_avg
              FROM perf_sessions ORDER BY id DESC LIMIT 20",
         )?;
         let rows = stmt.query_map([], |row| {
@@ -222,6 +293,7 @@ impl RollbackStore {
                 fps_seen: row.get(14)?,
                 fps_avg: row.get(15)?,
                 fps_low: row.get(16)?,
+                cpu_thread_avg: row.get(17)?,
                 bottleneck: Bottleneck::None,
             };
             session.bottleneck = find_bottleneck(&session);
@@ -322,7 +394,8 @@ mod tests {
         let store = RollbackStore::open_in_memory().expect("in-memory db");
         let id = store
             .record_snapshot("power", "active_scheme", "balanced-guid", "high-perf-guid")
-            .expect("insert snapshot");
+            .expect("insert snapshot")
+            .id;
 
         let active = store.list_active().expect("list active");
         assert_eq!(active.len(), 1);
@@ -340,22 +413,82 @@ mod tests {
         let payload = "foo'); DROP TABLE rollback_entries; --";
         let id = store
             .record_snapshot("test", payload, "old", "new")
-            .expect("insert payload");
+            .expect("insert payload")
+            .id;
         assert!(id > 0);
         assert_eq!(store.list_active().expect("table intact").len(), 1);
     }
 
+    /// Previous and applied value of every active entry.
+    fn active_values(store: &RollbackStore) -> Vec<(String, String)> {
+        store
+            .list_active()
+            .expect("list")
+            .into_iter()
+            .map(|entry| (entry.previous_value, entry.applied_value))
+            .collect()
+    }
+
     #[test]
-    fn keeps_first_backup_marker_until_restored() {
+    fn keeps_one_entry_per_setting_with_its_first_value() {
         let store = RollbackStore::open_in_memory().expect("in-memory db");
-        let key = "teamfight_tactics:0";
-        assert!(!store.has_active_snapshot("graphics_config", key).unwrap());
-        let id = store
-            .record_snapshot("graphics_config", key, "path", "x")
-            .expect("snapshot");
-        assert!(store.has_active_snapshot("graphics_config", key).unwrap());
-        store.mark_restored(id).expect("restored");
-        assert!(!store.has_active_snapshot("graphics_config", key).unwrap());
+        let record = |previous: &str, applied: &str| {
+            store
+                .record_snapshot("network_dns", "Wi-Fi", previous, applied)
+                .expect("snapshot")
+        };
+        record("10.0.0.2", "Google");
+        let second = record("8.8.8.8", "Cloudflare");
+        assert_eq!(
+            active_values(&store),
+            [("10.0.0.2".into(), "Cloudflare".into())]
+        );
+
+        // A failed change leaves the entry as the previous one left it.
+        store.cancel_snapshot(&second).expect("cancel");
+        assert_eq!(
+            active_values(&store),
+            [("10.0.0.2".into(), "Google".into())]
+        );
+
+        store
+            .close_if_original("network_dns", "Wi-Fi", "9.9.9.9")
+            .expect("still changed");
+        assert_eq!(active_values(&store).len(), 1);
+        store
+            .close_if_original("network_dns", "Wi-Fi", "10.0.0.2")
+            .expect("back to the original");
+        assert!(active_values(&store).is_empty());
+
+        let only = record("10.0.0.2", "Google");
+        store.cancel_snapshot(&only).expect("cancel");
+        assert!(active_values(&store).is_empty());
+    }
+
+    #[test]
+    fn merges_repeated_entries_from_older_versions() {
+        let store = RollbackStore::open_in_memory().expect("in-memory db");
+        {
+            let conn = store.conn.lock().expect("lock");
+            conn.execute_batch(
+                "INSERT INTO rollback_entries
+                     (category, tweak_key, previous_value, applied_value, created_at_unix, active)
+                 VALUES ('network_dns', 'Wi-Fi', 'first', 'Google', 1, 0),
+                        ('network_dns', 'Wi-Fi', 'original', 'Google', 2, 1),
+                        ('network_dns', 'Wi-Fi', '8.8.8.8', 'Quad9', 3, 1),
+                        ('network_dns', 'Ethernet', 'other', 'Quad9', 3, 1),
+                        ('network_dns', 'Wi-Fi', '9.9.9.9', 'DHCP', 4, 1);",
+            )
+            .expect("old entries");
+        }
+        store.init_schema().expect("upgrade");
+        let merged = [
+            ("other".to_string(), "Quad9".to_string()),
+            ("original".to_string(), "DHCP".to_string()),
+        ];
+        assert_eq!(active_values(&store), merged);
+        store.init_schema().expect("a second start changes nothing");
+        assert_eq!(active_values(&store), merged);
     }
 
     #[test]
@@ -402,6 +535,7 @@ mod tests {
             fps_seen: None,
             fps_avg: Some(118.4),
             fps_low: Some(71.0),
+            cpu_thread_avg: Some(64.5),
             bottleneck: Bottleneck::None,
         };
         let first = store.insert_perf_session(&session).expect("insert");
@@ -419,6 +553,7 @@ mod tests {
             (rows[1].fps_avg, rows[1].fps_low),
             (Some(118.4), Some(71.0))
         );
+        assert_eq!(rows[1].cpu_thread_avg, Some(64.5));
         assert_eq!(rows[1].bottleneck, Bottleneck::FpsCap);
     }
 

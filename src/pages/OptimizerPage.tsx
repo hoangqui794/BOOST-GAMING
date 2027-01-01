@@ -270,7 +270,7 @@ export function OptimizerPage({
           >
             <SettingRow
               title="Dọn khi RAM chạm ngưỡng"
-              note={`Mỗi lần dọn cách nhau ít nhất ${settings.ramCooldownSecs} giây. Tắt thì chỉ dọn thủ công.`}
+              note={`Mỗi lần dọn cách nhau ít nhất ${settings.ramCooldownSecs} giây. Nếu RAM đầy lại ngay thì app chờ lâu dần, tối đa 1 giờ. Tắt thì chỉ dọn thủ công.`}
             >
               <Switch
                 label="Tự động dọn RAM"

@@ -10,6 +10,12 @@ pub enum GameId {
 }
 
 impl GameId {
+    pub const ALL: [Self; 3] = [
+        Self::Valorant,
+        Self::LeagueOfLegends,
+        Self::TeamfightTactics,
+    ];
+
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Valorant => "valorant",
@@ -304,6 +310,10 @@ pub struct AutomationStatus {
 #[serde(rename_all = "camelCase")]
 pub struct NetworkTweaksStatus {
     pub qos_enabled: bool,
+    /// The rules exist, but Windows would apply them only on a company network.
+    pub qos_partial: bool,
+    /// Switched on since Windows last started, so it is not in effect yet.
+    pub qos_needs_restart: bool,
     pub throttling_disabled: bool,
     pub tcp_nodelay_interfaces: usize,
     /// Preset in effect on the adapter that carries Internet traffic.

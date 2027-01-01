@@ -193,7 +193,9 @@ export function GraphicsPage({
                       <span className="min-w-0">
                         <span className="block font-semibold">{preset.label}</span>
                         <span className={`block text-[13px] ${active ? 'text-white' : 'text-mute'}`}>
-                          {preset.desc}
+                          {preset.id === 'ultra_low' && game.id === 'teamfight_tactics'
+                            ? 'Mức thấp nhất, dựng hình ở 75% độ phân giải'
+                            : preset.desc}
                         </span>
                       </span>
                       <span

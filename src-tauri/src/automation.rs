@@ -12,6 +12,7 @@ use crate::perf::PerfRecorder;
 use crate::ram;
 use crate::rollback::RollbackStore;
 use crate::services;
+use crate::undo;
 
 const KEY_AUTO_BOOST: &str = "auto_boost_enabled";
 const KEY_AUTO_RAM: &str = "auto_ram_clean_enabled";
@@ -130,12 +131,41 @@ const GAME_RESCAN_TICKS: u32 = 120;
 /// Another program may briefly block a service, so keep retrying what could not be undone.
 const RESTORE_RETRY_TICKS: u32 = 12;
 
+/// RAM that is full again within this time after a clean-up was still in use.
+const RAM_REFILL_SECS: i64 = 15 * 60;
+const RAM_WAIT_FIRST_SECS: u64 = 4 * 60;
+const RAM_WAIT_MAX_SECS: u64 = 60 * 60;
+
+/// Spaces out automatic clean-ups that do not last. Apps only have to load the same data again,
+/// so every round that is undone right away makes the next one wait longer.
+#[derive(Default)]
+struct RamWait {
+    /// Shortest pause until the next one; 0 while clean-ups last, so only the setting counts.
+    secs: u64,
+    last: Option<i64>,
+}
+
+impl RamWait {
+    fn cleaned(&mut self, now: i64) {
+        let was_undone = self
+            .last
+            .is_some_and(|last| now - last <= self.secs as i64 + RAM_REFILL_SECS);
+        self.secs = if was_undone {
+            (self.secs * 4).clamp(RAM_WAIT_FIRST_SECS, RAM_WAIT_MAX_SECS)
+        } else {
+            0
+        };
+        self.last = Some(now);
+    }
+}
+
 fn ram_clean_due(
     settings: &AutomationSettings,
     in_game: bool,
     used_mb: u64,
     total_mb: u64,
     secs_since_last: i64,
+    wait: &RamWait,
 ) -> bool {
     if !settings.auto_ram_clean_enabled || total_mb == 0 {
         return false;
@@ -151,7 +181,7 @@ fn ram_clean_due(
             settings.ram_cooldown_secs,
         )
     };
-    needed && secs_since_last >= cooldown as i64
+    needed && secs_since_last >= cooldown.max(wait.secs) as i64
 }
 
 /// Restores all snapshots applied automatically by Auto-Boost (prefix `auto_`).
@@ -159,30 +189,10 @@ pub fn restore_auto_snapshots(store: &RollbackStore) -> usize {
     let Ok(entries) = store.list_active_by_category_prefix("auto_") else {
         return 0;
     };
-    let mut restored = 0usize;
-    for entry in entries {
-        let ok = match entry.category.as_str() {
-            "auto_power" => optimizer::restore_power_plan_guid(&entry.previous_value).is_ok(),
-            "auto_windows" if entry.tweak_key == "game_mode" => entry
-                .previous_value
-                .parse::<u32>()
-                .ok()
-                .is_some_and(|v| optimizer::restore_game_mode_raw(v != 0).is_ok()),
-            "auto_windows" if entry.tweak_key == "transparency" => entry
-                .previous_value
-                .parse::<u32>()
-                .ok()
-                .is_some_and(|v| optimizer::restore_transparency_raw(v != 0).is_ok()),
-            "auto_service" => {
-                services::restore_safe_service_raw(&entry.tweak_key, &entry.previous_value).is_ok()
-            }
-            _ => false,
-        };
-        if ok && store.mark_restored(entry.id).is_ok() {
-            restored += 1;
-        }
-    }
-    restored
+    entries
+        .iter()
+        .filter(|entry| undo::restore_entry(entry).is_ok() && store.mark_restored(entry.id).is_ok())
+        .count()
 }
 
 /// Crash-recovery on startup: if no Riot game is running, revert any leftover `auto_*` snapshots.
@@ -214,6 +224,7 @@ pub fn start_background_watcher(
         .spawn(move || {
             games::refresh_watched_games(&monitor, &store);
             let mut ticks = 0u32;
+            let mut ram_wait = RamWait::default();
             loop {
                 std::thread::sleep(Duration::from_secs(5));
                 ticks = ticks.wrapping_add(1);
@@ -263,20 +274,23 @@ pub fn start_background_watcher(
                 if settings.auto_ram_clean_enabled {
                     if let Ok((used_mb, total_mb, _)) = monitor.memory_usage_snapshot() {
                         let since_last = now_unix() - current.last_ram_clean_unix.unwrap_or(0);
-                        if ram_clean_due(&settings, in_game, used_mb, total_mb, since_last) {
+                        if ram_clean_due(
+                            &settings, in_game, used_mb, total_mb, since_last, &ram_wait,
+                        ) {
                             if let Ok(res) =
                                 ram::trim_working_sets(&monitor, &store, "auto_threshold")
                             {
+                                ram_wait.cleaned(res.timestamp_unix);
                                 controller.record_ram_clean(res.freed_mb, res.timestamp_unix, true);
                             }
                         }
                     }
                 }
 
-                if !in_game && ticks % RESTORE_RETRY_TICKS == 0 {
+                if !in_game && ticks.is_multiple_of(RESTORE_RETRY_TICKS) {
                     restore_auto_snapshots(&store);
                 }
-                if !in_game && ticks % GAME_RESCAN_TICKS == 0 {
+                if !in_game && ticks.is_multiple_of(GAME_RESCAN_TICKS) {
                     games::refresh_watched_games(&monitor, &store);
                 }
             }
@@ -290,7 +304,9 @@ mod tests {
     #[test]
     fn leaves_ram_alone_during_a_match_unless_nearly_exhausted() {
         let settings = AutomationSettings::default();
-        let due = |in_game, used, since| ram_clean_due(&settings, in_game, used, 16_000, since);
+        let steady = RamWait::default();
+        let due =
+            |in_game, used, since| ram_clean_due(&settings, in_game, used, 16_000, since, &steady);
         assert!(due(false, 13_000, 60));
         assert!(!due(false, 13_000, 30));
         assert!(!due(false, 8_000, 600));
@@ -300,8 +316,33 @@ mod tests {
 
         let mut plain = settings.clone();
         plain.in_game_smart_cooldown = false;
-        assert!(ram_clean_due(&plain, true, 13_000, 16_000, 60));
+        assert!(ram_clean_due(&plain, true, 13_000, 16_000, 60, &steady));
         plain.auto_ram_clean_enabled = false;
-        assert!(!ram_clean_due(&plain, true, 15_900, 16_000, 600));
+        assert!(!ram_clean_due(&plain, true, 15_900, 16_000, 600, &steady));
+    }
+
+    #[test]
+    fn stops_cleaning_ram_that_fills_up_again() {
+        let settings = AutomationSettings::default();
+        let mut wait = RamWait::default();
+        let mut cleaned_at = Vec::new();
+        // Three hours in which RAM is never below the limit, checked every 5 seconds.
+        for now in (0..3 * 3600).step_by(5) {
+            let since = cleaned_at.last().map_or(i64::MAX, |last| now - last);
+            if ram_clean_due(&settings, false, 14_000, 16_000, since, &wait) {
+                wait.cleaned(now);
+                cleaned_at.push(now);
+            }
+        }
+        let pauses: Vec<i64> = cleaned_at
+            .windows(2)
+            .map(|pair| pair[1] - pair[0])
+            .collect();
+        assert_eq!(pauses, [60, 240, 960, 3600, 3600]);
+
+        // A clean-up that lasted brings the player's own pause back.
+        let later = cleaned_at.last().expect("cleaned") + 2 * 3600;
+        wait.cleaned(later);
+        assert!(ram_clean_due(&settings, false, 14_000, 16_000, 60, &wait));
     }
 }

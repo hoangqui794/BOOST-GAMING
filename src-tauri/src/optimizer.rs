@@ -59,23 +59,24 @@ pub fn set_power_plan_with_category(
     }
 
     let previous = get_active_power_plan().unwrap_or_else(|| PowerPlanMode::Balanced.guid().into());
-    let backup_id = store.record_snapshot(category, "active_scheme", &previous, target_guid)?;
+    let snapshot = store.record_snapshot(category, "active_scheme", &previous, target_guid)?;
 
     let output = run_system_binary(SystemBinary::PowerCfg, &["/setactive", target_guid])?;
     if !output.status.success() {
-        let _ = store.mark_restored(backup_id);
+        let _ = store.cancel_snapshot(&snapshot);
         return Err(AppError::Command(
             "Could not activate selected power plan (it may be unavailable on this Windows build)."
                 .into(),
         ));
     }
+    let _ = store.close_if_original(category, "active_scheme", target_guid);
 
     Ok(ActionResult {
         ok: true,
         message: format!("Đã chuyển Power Plan sang {}", mode.label()),
         bytes_freed: None,
         files_removed: None,
-        backup_id: Some(backup_id),
+        backup_id: Some(snapshot.id),
     })
 }
 
@@ -122,9 +123,10 @@ pub fn set_game_mode_with_category(
     let (key, _) = hkcu.create_subkey(r"Software\Microsoft\GameBar")?;
     let prev: u32 = key.get_value("AutoGameModeEnabled").unwrap_or(1);
     let next: u32 = if enabled { 1 } else { 0 };
-    let backup_id =
+    let snapshot =
         store.record_snapshot(category, "game_mode", &prev.to_string(), &next.to_string())?;
     key.set_value("AutoGameModeEnabled", &next)?;
+    let _ = store.close_if_original(category, "game_mode", &next.to_string());
     Ok(ActionResult {
         ok: true,
         message: if enabled {
@@ -134,7 +136,7 @@ pub fn set_game_mode_with_category(
         },
         bytes_freed: None,
         files_removed: None,
-        backup_id: Some(backup_id),
+        backup_id: Some(snapshot.id),
     })
 }
 
@@ -201,13 +203,14 @@ pub fn set_transparency_with_category(
         hkcu.create_subkey(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")?;
     let prev: u32 = key.get_value("EnableTransparency").unwrap_or(1);
     let next: u32 = if enabled { 1 } else { 0 };
-    let backup_id = store.record_snapshot(
+    let snapshot = store.record_snapshot(
         category,
         "transparency",
         &prev.to_string(),
         &next.to_string(),
     )?;
     key.set_value("EnableTransparency", &next)?;
+    let _ = store.close_if_original(category, "transparency", &next.to_string());
     Ok(ActionResult {
         ok: true,
         message: if enabled {
@@ -217,7 +220,7 @@ pub fn set_transparency_with_category(
         },
         bytes_freed: None,
         files_removed: None,
-        backup_id: Some(backup_id),
+        backup_id: Some(snapshot.id),
     })
 }
 
