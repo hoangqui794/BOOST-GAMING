@@ -1,5 +1,5 @@
-# Runs the installer for real: on a PC without the app, then over copies that older versions put in
-# the user's own folder, with the arguments those versions pass when they update themselves.
+# Runs the installer for real: on a PC without the app, then over published versions, which up to
+# v0.7.0 lived in the user's own folder, with the arguments they pass when they update themselves.
 # It removes ZapBoost and its data, so it refuses to run outside GitHub Actions.
 param([Parameter(Mandatory)][string]$Setup)
 
@@ -72,17 +72,38 @@ function Test-Uninstall([string]$Case) {
         -not (Get-Shortcut CommonPrograms ZapBoost) -and -not (Get-Shortcut CommonDesktopDirectory ZapBoost))
 }
 
+function Install-Published([string]$Name, [string]$From, [string]$Sha256) {
+    $file = "${Name}_${From}_x64-setup.exe"
+    Invoke-WebRequest -UseBasicParsing -OutFile "$env:RUNNER_TEMP\$file" `
+        "https://github.com/hoangqui794/BOOST-GAMING/releases/download/v$From/$file"
+    if ((Get-FileHash "$env:RUNNER_TEMP\$file").Hash -ne $Sha256) { throw "$file is not the file that was published" }
+    Invoke-Setup "$env:RUNNER_TEMP\$file" '/S'
+}
+
+# From v0.8.0 on, the app is in Program Files already and is replaced there.
+function Test-UpdateInPlace([string]$From, [string]$Sha256) {
+    $case = "update from ZapBoost $From"
+    Install-Published ZapBoost $From $Sha256
+    $null = Start-Process $app
+    Check "${case}: the old version was open" (Wait-For { (Test-Running $app) -and (Test-Path "$data\state.db") })
+    Set-ItemProperty $runKey ZapBoost "`"$app`" --minimized"
+
+    Invoke-Setup $Setup '/P /UPDATE /R /ARGS'
+    Test-Installed $case
+    Check "${case}: it still starts with Windows" ((Get-ItemProperty $runKey).ZapBoost -eq "`"$app`" --minimized")
+    Check "${case}: the app opens again" (Wait-For { Test-Running $app })
+    Check "${case}: settings are kept" (Test-Path "$data\state.db")
+    Test-Uninstall $case
+    Remove-Item $data -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 function Test-Update([string]$Name, [string]$From, [string]$Sha256) {
     $case = "update from $Name $From"
     $old = "$env:LOCALAPPDATA\$Name"
     $oldApp = "$old\$($Name.ToLower()).exe"
-    $oldSetup = "$env:RUNNER_TEMP\${Name}_${From}_x64-setup.exe"
-    Invoke-WebRequest -UseBasicParsing -OutFile $oldSetup `
-        "https://github.com/hoangqui794/BOOST-GAMING/releases/download/v$From/${Name}_${From}_x64-setup.exe"
-    if ((Get-FileHash $oldSetup).Hash -ne $Sha256) { throw "$oldSetup is not the file that was published" }
 
     # The PC as the old version leaves it: in use, with a backup, shortcuts and start with Windows.
-    Invoke-Setup $oldSetup '/S'
+    Install-Published $Name $From $Sha256
     Check "${case}: the old version had both shortcuts" (
         (Get-Shortcut Programs $Name) -eq $oldApp -and (Get-Shortcut Desktop $Name) -eq $oldApp)
     $null = Start-Process $oldApp
@@ -115,6 +136,7 @@ try {
     Test-Uninstall 'new install'
     Remove-Item $data -Recurse -Force -ErrorAction SilentlyContinue
 
+    Test-UpdateInPlace '0.8.0' '7a7c5eab3b3e7bba202d8d3034e27b7f0da19c8838275450c44903edb6e931dc'
     Test-Update 'ZapBoost' '0.7.0' 'e7edc2ab9fa6d94679ac146ba58e659596bb9271ce4ac84799117932b0ff86e1'
     Test-Update 'RiotBoost' '0.5.5' '82d167a0adfaf3b5074318519982779277edbbadc4283b57a928c9dbeea6a9de'
 } catch {
