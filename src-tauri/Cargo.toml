@@ -1,6 +1,6 @@
 [package]
 name = "zapboost"
-version = "0.8.0"
+version = "0.8.1"
 description = "Open-source, Vanguard-safe game optimizer, graphics tuner, and local network booster for Valorant, League of Legends, and TFT."
 authors = ["ZapBoost Contributors"]
 license = "MIT"
