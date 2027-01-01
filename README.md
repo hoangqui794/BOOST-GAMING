@@ -126,6 +126,8 @@ cargo test --locked
 cargo clippy --all-targets -- -D warnings
 ```
 
+On every push to `main`, GitHub Actions also runs the installer for real: a new install, then updates from v0.7.0 and v0.5.5 (`.github/scripts/test-installer.ps1`).
+
 ### Project layout
 
 ```text

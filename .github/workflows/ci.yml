@@ -53,3 +53,6 @@ jobs:
       - name: Build the installer (unsigned)
         shell: bash
         run: npx tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'
+      - name: Install, update and uninstall for real
+        shell: powershell
+        run: .github/scripts/test-installer.ps1 (Resolve-Path src-tauri/target/release/bundle/nsis/*-setup.exe)
