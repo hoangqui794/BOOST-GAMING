@@ -1,5 +1,6 @@
 #![deny(unsafe_code)]
 
+pub mod adapters;
 pub mod automation;
 pub mod autostart;
 pub mod cleaner;

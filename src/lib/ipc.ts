@@ -121,6 +121,7 @@ const DEMO_TWEAKS: NetworkTweaksStatus = {
   tcpNodelayInterfaces: 0,
   activeDns: null,
   customDns: '192.168.1.10',
+  vpnInUse: false,
 };
 
 const DEMO_GRAPHICS: GraphicsOverview = {

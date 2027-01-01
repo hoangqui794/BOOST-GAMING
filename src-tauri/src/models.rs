@@ -316,10 +316,12 @@ pub struct NetworkTweaksStatus {
     pub qos_needs_restart: bool,
     pub throttling_disabled: bool,
     pub tcp_nodelay_interfaces: usize,
-    /// Preset in effect on the adapter that carries Internet traffic.
+    /// Preset set on the PC's own network card that is online.
     pub active_dns: Option<DnsPreset>,
     /// Manually configured servers that match no preset.
     pub custom_dns: Option<String>,
+    /// Internet traffic goes through a VPN, which may use DNS servers of its own.
+    pub vpn_in_use: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]

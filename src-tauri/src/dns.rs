@@ -267,6 +267,9 @@ impl AutoDns {
 
     fn measure_and_switch(store: &RollbackStore) -> AppResult<String> {
         let dns = network::read_network_tweaks_status();
+        if dns.vpn_in_use {
+            return Ok("Đang bật VPN nên giữ nguyên DNS. Tắt VPN thì sẽ đo lại.".into());
+        }
         if let Some(custom) = dns.custom_dns {
             return Ok(format!("Giữ DNS bạn tự đặt ({custom})."));
         }
@@ -302,9 +305,11 @@ fn is_struggling(samples: &[Option<f64>]) -> bool {
     answered.len() * 2 <= samples.len() || median(&answered).is_some_and(|ms| ms > SLOW_MS)
 }
 
-/// Three tiny lookups against the server in use; `false` when that cannot be determined.
+/// Three tiny lookups against the server in use; `false` when that cannot be determined, as with
+/// a VPN that brings its own.
 fn current_dns_is_struggling() -> bool {
-    let server = match network::read_network_tweaks_status().active_dns {
+    let dns = network::read_network_tweaks_status();
+    let server = match dns.active_dns.filter(|_| !dns.vpn_in_use) {
         Some(DnsPreset::Dhcp) => network::provider_dns_server(),
         Some(preset) => preset.servers().and_then(|(ip, _)| ip.parse().ok()),
         None => None,
@@ -327,6 +332,7 @@ pub fn start_auto_dns(auto: Arc<AutoDns>, store: Arc<RollbackStore>) {
         .spawn(move || {
             let mut checked_network = None;
             let mut struggling_polls = 0u32;
+            network::release_virtual_adapters(&store);
             std::thread::sleep(FIRST_CHECK_DELAY);
             loop {
                 let status = auto.status();

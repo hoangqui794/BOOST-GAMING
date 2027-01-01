@@ -322,6 +322,12 @@ export function NetworkPage({
             />
           </SettingRow>
         </div>
+        {tweaksStatus?.vpnInUse && (
+          <p className="mb-3">
+            Đang bật VPN, nên máy có thể đang dùng DNS của VPN. DNS chọn ở đây chỉ áp cho card mạng
+            của máy, còn VPN được giữ nguyên.
+          </p>
+        )}
         {tweaksStatus?.customDns && (
           <p className="mb-3">
             Đang dùng DNS bạn tự đặt: <span className="num">{tweaksStatus.customDns}</span>

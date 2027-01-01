@@ -56,7 +56,7 @@ Settings and history stay in `%LOCALAPPDATA%\ZapBoost`. Delete that folder if yo
 |---|---|
 | **Tổng quan** (Overview) | Shows RAM and CPU use, frees RAM, lists installed games and the background apps using the most memory |
 | **Hiệu năng** (Performance) | Records GPU, CPU, temperature and RAM while you play and says what is holding FPS back, even when it is a single CPU thread. Can also measure average FPS and 1% low. Temperature and power need an NVIDIA card |
-| **Mạng** (Network) | Measures ping, compares four public DNS servers with your provider's own, can keep the fastest one in use, and sets network priority and TCP options |
+| **Mạng** (Network) | Measures ping, compares four public DNS servers with your provider's own, can keep the fastest one in use, and sets network priority and TCP options. VPN adapters keep their own DNS |
 | **Đồ họa game** (Game graphics) | Applies four graphics levels to Riot games, raises a low FPS limit in Teamfight Tactics and assigns the dedicated GPU |
 | **Tối ưu hệ thống** (System) | Controls automatic boosting, junk cleanup, startup apps, power plans and seven optional Windows services |
 | **An toàn & hoàn tác** (Safety & undo) | Lists every active change and restores the original values |
@@ -126,7 +126,10 @@ cargo test --locked
 cargo clippy --all-targets -- -D warnings
 ```
 
-On every push to `main`, GitHub Actions also runs the installer for real: a new install, then updates from v0.7.0 and v0.5.5 (`.github/scripts/test-installer.ps1`).
+On every push to `main`, GitHub Actions also tries two things for real, with the scripts in `.github/scripts`:
+
+- the installer: a new install, then updates from v0.8.0, v0.7.0 and v0.5.5
+- a DNS change while a WireGuard VPN is connected
 
 ### Project layout
 
@@ -145,6 +148,7 @@ src-tauri/
   src/fps.rs             Counts frames with Event Tracing for Windows
   src/graphics.rs        Graphics levels, FPS limit and GPU assignment
   src/dns.rs             DNS measurement and automatic DNS choice
+  src/adapters.rs        Tells the PC's own network cards from VPN adapters
   src/network.rs         Ping, DNS settings, network priority and TCP options
   src/cleaner.rs         Junk scan and cleanup
   src/services.rs        Allow-listed Windows services

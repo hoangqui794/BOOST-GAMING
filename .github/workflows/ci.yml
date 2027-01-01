@@ -50,6 +50,9 @@ jobs:
       - name: Rust unit tests
         working-directory: src-tauri
         run: cargo test --locked
+      - name: DNS choice next to a real VPN
+        shell: powershell
+        run: .github/scripts/test-vpn-dns.ps1
       - name: Build the installer (unsigned)
         shell: bash
         run: npx tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'

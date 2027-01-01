@@ -88,10 +88,12 @@ export interface NetworkTweaksStatus {
   qosNeedsRestart: boolean;
   throttlingDisabled: boolean;
   tcpNodelayInterfaces: number;
-  /** Read from the adapter in use; null when offline or when customDns is set. */
+  /** Read from the PC's own network card; null when offline or when customDns is set. */
   activeDns: DnsPreset | null;
   /** Manually set servers that match no preset. */
   customDns: string | null;
+  /** Internet traffic goes through a VPN, which may use DNS servers of its own. */
+  vpnInUse: boolean;
 }
 
 export interface LivePingPoint {

@@ -1,6 +1,7 @@
 use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::adapters::Adapters;
 use crate::error::{AppError, AppResult};
 use crate::models::{ActionResult, DnsPreset, LivePingPoint, NetworkTweaksStatus, PreviewChange};
 use crate::rollback::RollbackStore;
@@ -108,6 +109,12 @@ fn classify_dns(servers: &[String]) -> Option<DnsPreset> {
     })
 }
 
+/// Whether `servers` are still the ones of the preset that was `applied`. A VPN may have put its
+/// own in their place since.
+fn is_still_set(servers: &[String], applied: &str) -> bool {
+    classify_dns(servers).is_some_and(|preset| preset.label() == applied)
+}
+
 /// Splits a Windows `NameServer` registry value, which separates entries by comma or space.
 fn split_dns_servers(raw: &str) -> Vec<String> {
     raw.split([',', ' '])
@@ -125,32 +132,20 @@ fn default_route_ipv4() -> Option<String> {
     Some(socket.local_addr().ok()?.ip().to_string())
 }
 
-/// Registry settings of the adapter that carries Internet traffic; `None` when offline.
+/// Registry settings of the PC's own card in use, even when a VPN runs over it; `None` when offline.
 #[cfg(windows)]
-fn active_adapter_key() -> Option<RegKey> {
-    let local_ip = default_route_ipv4()?;
-    let root = RegKey::predef(HKEY_LOCAL_MACHINE)
-        .open_subkey_with_flags(TCPIP_INTERFACES_PATH, KEY_READ)
-        .ok()?;
-    let adapter = root
-        .enum_keys()
-        .flatten()
-        .filter(|name| is_braced_uuid(name))
-        .filter_map(|name| root.open_subkey_with_flags(name, KEY_READ).ok())
-        .find(|key| {
-            key.get_value::<String, _>("DhcpIPAddress")
-                .is_ok_and(|ip| ip.trim() == local_ip)
-                || key
-                    .get_value::<Vec<String>, _>("IPAddress")
-                    .is_ok_and(|ips| ips.iter().any(|ip| ip.trim() == local_ip))
-        });
-    adapter
+fn active_adapter_key(adapters: &Adapters) -> Option<RegKey> {
+    let guid = &adapters.active()?.guid;
+    RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey_with_flags(format!(r"{TCPIP_INTERFACES_PATH}\{guid}"), KEY_READ)
+        .ok()
 }
 
 /// The first DNS server handed out by the network, usually the provider's or the router.
 #[cfg(windows)]
 pub fn provider_dns_server() -> Option<std::net::Ipv4Addr> {
-    let raw: String = active_adapter_key()?.get_value("DhcpNameServer").ok()?;
+    let key = active_adapter_key(&Adapters::read())?;
+    let raw: String = key.get_value("DhcpNameServer").ok()?;
     valid_ipv4_list(&raw).first()?.parse().ok()
 }
 
@@ -159,10 +154,10 @@ pub fn provider_dns_server() -> Option<std::net::Ipv4Addr> {
     None
 }
 
-/// Changes when the PC moves to another network; `None` when offline.
+/// Changes when the PC moves to another network or a VPN connects; `None` when offline.
 #[cfg(windows)]
 pub fn network_fingerprint() -> Option<String> {
-    let key = active_adapter_key()?;
+    let key = active_adapter_key(&Adapters::read())?;
     let text = |name: &str| key.get_value::<String, _>(name).unwrap_or_default();
     Some(format!(
         "{}|{}|{}",
@@ -177,11 +172,11 @@ pub fn network_fingerprint() -> Option<String> {
     None
 }
 
-/// Reads manually set DNS servers of the adapter in use; empty when DHCP supplies them,
-/// `None` when offline or the adapter cannot be identified.
+/// Reads manually set DNS servers of the PC's own card in use; empty when DHCP supplies them,
+/// `None` when offline or the card cannot be identified.
 #[cfg(windows)]
-fn read_static_dns() -> Option<Vec<String>> {
-    let adapter = active_adapter_key()?;
+fn read_static_dns(adapters: &Adapters) -> Option<Vec<String>> {
+    let adapter = active_adapter_key(adapters)?;
     // Windows 11 Settings may store servers per network profile instead of per adapter.
     let mut servers = Vec::new();
     for value in ["NameServer", "ProfileNameServer"] {
@@ -267,7 +262,8 @@ pub fn read_network_tweaks_status() -> NetworkTweaksStatus {
         }
     }
 
-    let (active_dns, custom_dns) = match read_static_dns() {
+    let adapters = Adapters::read();
+    let (active_dns, custom_dns) = match read_static_dns(&adapters) {
         None => (None, None),
         Some(servers) => match classify_dns(&servers) {
             Some(preset) => (Some(preset), None),
@@ -285,6 +281,7 @@ pub fn read_network_tweaks_status() -> NetworkTweaksStatus {
         tcp_nodelay_interfaces,
         active_dns,
         custom_dns,
+        vpn_in_use: adapters.vpn_in_use(),
     }
 }
 
@@ -613,106 +610,74 @@ pub fn flush_dns(store: &RollbackStore) -> AppResult<ActionResult> {
     })
 }
 
-/// Lists active connected Windows network interface names using static read-only PowerShell.
-pub fn list_active_adapters() -> Vec<String> {
-    const STATIC_QUERY: &str =
-        "Get-NetAdapter | Where-Object { $_.Status -eq 'Up' } | Select-Object -ExpandProperty Name | ConvertTo-Json -Compress";
-    let Ok(output) = run_system_binary(
-        SystemBinary::PowerShellReadOnly,
-        &["-NoProfile", "-NonInteractive", "-Command", STATIC_QUERY],
-    ) else {
-        return Vec::new();
-    };
-    if !output.status.success() {
-        return Vec::new();
-    }
-    let raw = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
-        return Vec::new();
-    };
-    match val {
-        serde_json::Value::Array(arr) => arr
-            .into_iter()
-            .filter_map(|v| v.as_str().map(str::to_string))
-            .filter(|name| is_safe_adapter_name(name))
-            .collect(),
-        serde_json::Value::String(s) if is_safe_adapter_name(&s) => vec![s],
-        _ => Vec::new(),
-    }
-}
-
-/// Switches DNS on the active connected adapter(s) using `netsh.exe` with parameterized args.
-/// Requires Administrator privileges and validates adapter names against Windows itself.
+/// Switches DNS on the PC's own connected cards. Adapters of VPNs and virtual machines keep theirs:
+/// a VPN needs its own servers to find the names behind it.
 pub fn apply_dns_preset(preset: DnsPreset, store: &RollbackStore) -> AppResult<ActionResult> {
     if !is_elevated() {
         return Err(AppError::ElevationRequired);
     }
+    release_virtual_adapters(store);
 
-    let adapters = list_active_adapters();
-    if adapters.is_empty() {
+    let adapters = Adapters::read();
+    let names: Vec<&str> = adapters
+        .own()
+        .into_iter()
+        .map(|adapter| adapter.name.as_str())
+        .filter(|name| is_safe_adapter_name(name))
+        .collect();
+    if names.is_empty() {
         return Err(AppError::Command(
             "Không tìm thấy card mạng đang kết nối.".into(),
         ));
     }
 
-    let mut applied = 0usize;
+    let servers = preset
+        .servers()
+        .map(|(primary, secondary)| format!("{primary},{secondary}"))
+        .unwrap_or_default();
     let mut last_backup = None;
-
-    for adapter in &adapters {
-        if !is_safe_adapter_name(adapter) {
-            continue;
-        }
-        let name_arg = format!("name={adapter}");
-        let previous = read_adapter_dns(adapter).join(",");
-        let snapshot = store.record_snapshot("network_dns", adapter, &previous, preset.label())?;
+    for name in &names {
+        let previous = read_adapter_dns(name).join(",");
+        let snapshot = store.record_snapshot("network_dns", name, &previous, preset.label())?;
         last_backup = Some(snapshot.id);
-
-        match preset.servers() {
-            None => {
-                let out = run_system_binary(
-                    SystemBinary::NetSh,
-                    &[
-                        "interface",
-                        "ipv4",
-                        "set",
-                        "dnsservers",
-                        &name_arg,
-                        "source=dhcp",
-                    ],
-                )?;
-                if !out.status.success() {
-                    let _ = store.cancel_snapshot(&snapshot);
-                    return Err(AppError::Command(format!(
-                        "Failed to reset DNS on adapter '{adapter}'."
-                    )));
-                }
-            }
-            Some((primary, secondary)) => {
-                if let Err(err) = set_static_dns(adapter, &[primary.into(), secondary.into()]) {
-                    let _ = store.cancel_snapshot(&snapshot);
-                    return Err(err);
-                }
-            }
+        if let Err(err) = set_adapter_dns(name, &servers) {
+            let _ = store.cancel_snapshot(&snapshot);
+            return Err(err);
         }
-        let current = preset
-            .servers()
-            .map(|(primary, secondary)| format!("{primary},{secondary}"))
-            .unwrap_or_default();
-        let _ = store.close_if_original("network_dns", adapter, &current);
-        applied += 1;
+        let _ = store.close_if_original("network_dns", name, &servers);
     }
 
+    let mut message = format!(
+        "Đã đổi DNS sang {} cho {}.",
+        preset.label(),
+        names.join(", ")
+    );
+    if adapters.vpn_in_use() {
+        message.push_str(" VPN đang bật có thể dùng DNS riêng cho tới khi bạn tắt.");
+    }
     Ok(ActionResult {
         ok: true,
-        message: format!(
-            "Đã đổi DNS sang {} trên {} card mạng.",
-            preset.label(),
-            applied
-        ),
+        message,
         bytes_freed: None,
         files_removed: None,
         backup_id: last_backup,
     })
+}
+
+/// Up to v0.8.0 a DNS choice also went to the adapters of VPNs and virtual machines. Gives those
+/// their own servers back wherever that choice is still in place.
+pub fn release_virtual_adapters(store: &RollbackStore) {
+    let adapters = Adapters::read();
+    for entry in store.list_active().unwrap_or_default() {
+        let name = entry.tweak_key.as_str();
+        if entry.category == "network_dns"
+            && adapters.is_virtual(name)
+            && is_still_set(&read_adapter_dns(name), &entry.applied_value)
+            && restore_adapter_dns(name, &entry.previous_value).is_ok()
+        {
+            let _ = store.mark_restored(entry.id);
+        }
+    }
 }
 
 /// Adapter GUID for a connection name such as "Wi-Fi".
@@ -800,26 +765,25 @@ fn set_static_dns(adapter: &str, servers: &[String]) -> AppResult<()> {
 /// Puts back the DNS an adapter had before ZapBoost changed it. Snapshots from versions that
 /// did not store the old servers fall back to DHCP.
 pub fn restore_adapter_dns(adapter: &str, previous: &str) -> AppResult<()> {
-    let servers = valid_ipv4_list(previous);
-    if servers.is_empty() {
-        return reset_adapter_dns_to_dhcp_raw(adapter);
+    // VPNs often remove their adapter when they disconnect, and the change goes with it.
+    #[cfg(windows)]
+    if adapter_guid(adapter).is_none() {
+        return Ok(());
     }
-    if !is_elevated() {
-        return Err(AppError::ElevationRequired);
-    }
-    if !is_safe_adapter_name(adapter) {
-        return Err(AppError::PolicyBlocked("Invalid adapter name.".into()));
-    }
-    set_static_dns(adapter, &servers)
+    set_adapter_dns(adapter, previous)
 }
 
-/// Resets DNS on a single validated adapter to DHCP without creating a new rollback snapshot.
-fn reset_adapter_dns_to_dhcp_raw(adapter: &str) -> AppResult<()> {
+/// Sets an adapter's DNS servers, separated by commas. None at all leaves the choice to DHCP.
+fn set_adapter_dns(adapter: &str, servers: &str) -> AppResult<()> {
     if !is_elevated() {
         return Err(AppError::ElevationRequired);
     }
     if !is_safe_adapter_name(adapter) {
         return Err(AppError::PolicyBlocked("Invalid adapter name.".into()));
+    }
+    let servers = valid_ipv4_list(servers);
+    if !servers.is_empty() {
+        return set_static_dns(adapter, &servers);
     }
     let name_arg = format!("name={adapter}");
     let out = run_system_binary(
@@ -835,7 +799,7 @@ fn reset_adapter_dns_to_dhcp_raw(adapter: &str) -> AppResult<()> {
     )?;
     if !out.status.success() {
         return Err(AppError::Command(format!(
-            "Failed to reset DNS on adapter '{adapter}'."
+            "Không đặt lại được DNS cho card mạng '{adapter}'."
         )));
     }
     Ok(())
@@ -895,6 +859,26 @@ mod tests {
         assert!(valid_ipv4_list("").is_empty());
         assert!(valid_ipv4_list("dhcp_or_previous").is_empty());
         assert_eq!(valid_ipv4_list("1.1.1.1 & calc,::1"), ["1.1.1.1"]);
+    }
+
+    #[test]
+    fn takes_back_only_its_own_dns_choice() {
+        let still_set =
+            |raw: &str, applied: DnsPreset| is_still_set(&split_dns_servers(raw), applied.label());
+        assert!(still_set("1.1.1.1,1.0.0.1", DnsPreset::Cloudflare));
+        assert!(still_set("", DnsPreset::Dhcp));
+        assert!(
+            !still_set("10.2.0.1", DnsPreset::Cloudflare),
+            "the VPN's own"
+        );
+        assert!(!still_set("8.8.8.8,8.8.4.4", DnsPreset::Cloudflare));
+        assert!(!still_set("", DnsPreset::Cloudflare));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_change_is_undone_once_its_adapter_is_gone() {
+        assert!(restore_adapter_dns("ZapBoost test: no such adapter", "").is_ok());
     }
 
     #[test]
